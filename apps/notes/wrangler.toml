@@ -12,7 +12,7 @@ enabled = true
 [vars]
 TIMEZONE = "Europe/Kyiv" # для fallback-назви "дата й час запису"
 # Репозиторії для GitHub issues (задачі про проєкт); без секрету GITHUB_ISSUES_TOKEN вимкнено
-ISSUE_REPOS = '[{"repo":"vichnyi-myzuka/voice-notes-worker","description":"Telegram-бот голосових нотаток (Cloudflare Workers): apps/notes, apps/agent, apps/sites, packages/core, CI/CD"}]'
+ISSUE_REPOS = '[{"repo":"vichnyi-myzuka/voice-notes-worker","description":"Telegram-бот голосових нотаток (Cloudflare Workers): apps/notes, apps/agent, apps/sites, packages/core, CI/CD"},{"repo":"vichnyi-myzuka/recorder","description":"Диктофон на ESP32-S3 (Rust, Embassy): прошивка, симулятор екранів, Cloudflare Worker оновлень прошивки, корпус і залізо"}]'
 
 [ai]
 binding = "AI" # Workers AI: whisper-large-v3-turbo
