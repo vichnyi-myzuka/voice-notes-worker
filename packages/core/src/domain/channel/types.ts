@@ -29,6 +29,9 @@ export interface Channel {
 	linkTo: (messageId: number) => string | null;
 	publishRecording: (recording: Recording, title: string, caption: string) => Promise<number>;
 	publishText: (caption: string, original: string) => Promise<number>;
+	// Повний транскрипт відповіддю на опубліковану нотатку (згорнута цитата); довгий ділиться на кілька повідомлень.
+	// Повертає id створених повідомлень.
+	publishTranscript: (replyTo: number, transcript: string) => Promise<number[]>;
 	// Оновлює опубліковану нотатку; original — для текстової нотатки.
 	update: (messageId: number, caption: string, links: TextLink[], original?: string) => Promise<void>;
 	remove: (messageId: number) => Promise<void>;

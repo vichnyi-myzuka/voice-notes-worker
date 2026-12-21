@@ -16,7 +16,8 @@ export function r2Notes(env: Env): NoteRepository {
 	return {
 		async save(noteId, note) {
 			await env.BUCKET.put(noteKey(noteId), JSON.stringify(note));
-			await env.BUCKET.put(byMessageKey(note.messageId), noteId);
+			// Відповідь і на транскрипт теж редагує нотатку.
+			for (const id of [note.messageId, ...(note.transcriptIds ?? [])]) await env.BUCKET.put(byMessageKey(id), noteId);
 		},
 		async load(noteId) {
 			return (await (await env.BUCKET.get(noteKey(noteId)))?.json<Note>()) ?? null;
@@ -25,7 +26,7 @@ export function r2Notes(env: Env): NoteRepository {
 			return (await (await env.BUCKET.get(byMessageKey(messageId)))?.text()) || null;
 		},
 		async remove(noteId, note) {
-			await env.BUCKET.delete([noteKey(noteId), byMessageKey(note.messageId)]);
+			await env.BUCKET.delete([noteKey(noteId), ...[note.messageId, ...(note.transcriptIds ?? [])].map(byMessageKey)]);
 		},
 	};
 }

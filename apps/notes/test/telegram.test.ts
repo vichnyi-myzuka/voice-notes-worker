@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { receiveTelegramMessage, telegramMessageUrl, textNote, tgSendNote, type ReceivedMessage } from "@voice-notes/core";
+import { receiveTelegramMessage, splitTranscript, telegramMessageUrl, textNote, tgSendNote, type ReceivedMessage } from "@voice-notes/core";
 import { fakeEnv } from "./fake-env";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -202,6 +202,26 @@ describe("tgSendNote", () => {
 		const [url, init] = fetchSpy.mock.calls[0];
 		expect(url).toContain("/sendPhoto");
 		expect(JSON.parse(String(init.body))).toMatchObject({ photo: "big", caption: "Підпис" });
+	});
+});
+
+describe("splitTranscript", () => {
+	it("короткий транскрипт — одна частина", () => {
+		expect(splitTranscript("Привіт, світе")).toEqual(["Привіт, світе"]);
+	});
+
+	it("довгий ділиться по пробілу, частини ≤ ліміту, текст не губиться", () => {
+		const text = Array.from({ length: 3000 }, (_, i) => `слово${i}`).join(" ");
+		const parts = splitTranscript(text);
+		expect(parts.length).toBeGreaterThan(1);
+		expect(parts.every((p) => p.length <= 4096)).toBe(true);
+		expect(parts.join(" ")).toBe(text);
+	});
+
+	it("без пробілів ріже по ліміту, не розриваючи emoji", () => {
+		const parts = splitTranscript("😀".repeat(5000));
+		expect(parts.every((p) => p.length <= 4096 && !/[\uD800-\uDBFF]$/.test(p))).toBe(true);
+		expect(parts.join("")).toBe("😀".repeat(5000));
 	});
 });
 
