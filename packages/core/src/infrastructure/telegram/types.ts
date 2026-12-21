@@ -46,7 +46,7 @@ export type TgInlineKeyboard = { inline_keyboard: ({ text: string; callback_data
 // Методи Bot API, які використовує воркер: параметри й результат. Ключі — назви методів.
 export type TgMethods = {
 	sendMessage: {
-		params: { chat_id: ChatId; message_thread_id?: number; text: string; parse_mode?: "HTML"; entities?: TgEntity[]; link_preview_options?: { is_disabled: boolean }; reply_markup?: TgInlineKeyboard };
+		params: { chat_id: ChatId; message_thread_id?: number; text: string; parse_mode?: "HTML"; entities?: TgEntity[]; link_preview_options?: { is_disabled: boolean }; reply_markup?: TgInlineKeyboard; reply_parameters?: { message_id: number } };
 		result: MessageRef;
 	};
 	createForumTopic: { params: { chat_id: ChatId; name: string }; result: { message_thread_id: number } };

@@ -12,6 +12,7 @@ export type Note = {
 	messageId: number;
 	recordedTs: number;
 	text?: boolean; // текстова нотатка: повідомлення без аудіо, оригінал — у цитаті під підписом
+	transcriptIds?: number[]; // голосова нотатка: повідомлення з повним транскриптом (відповіді на messageId)
 	setup?: string[]; // зміни налаштувань Todoist, зроблені цією нотаткою та її правками (для підпису)
 };
 
@@ -19,6 +20,7 @@ export type Note = {
 export type PublishState = {
 	noteId?: string; // id нотатки для редагування й задач Todoist, створюється до відправки
 	messageId?: number; // id повідомлення нотатки в Telegram
+	transcriptIds?: number[]; // id повідомлень із повним транскриптом (голосові нотатки)
 	audioSent?: boolean; // (завеликий файл) оригінал відправлено без транскрипту
 	tasksMarked?: boolean; // підпис з посиланнями на задачі оновлено після виконання
 	photoAttached?: boolean; // (фото) фото додане коментарем до створених задач

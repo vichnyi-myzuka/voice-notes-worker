@@ -22,6 +22,21 @@ export function textNote(caption: string, original: string, entities: TgEntity[]
 	};
 }
 
+// Транскрипт частинами до ліміту повідомлення; ріжемо по пробілу чи переносу, не посеред слова й не посеред emoji.
+export function splitTranscript(text: string, max = TEXT_MAX): string[] {
+	const parts: string[] = [];
+	let rest = text.trim();
+	while (rest.length > max) {
+		let cut = rest.lastIndexOf("\n", max);
+		if (cut < max / 2) cut = rest.lastIndexOf(" ", max);
+		if (cut < max / 2) cut = /[\uD800-\uDBFF]/.test(rest[max - 1]) ? max - 1 : max;
+		parts.push(rest.slice(0, cut).trim());
+		rest = rest.slice(cut).trim();
+	}
+	if (rest) parts.push(rest);
+	return parts;
+}
+
 // Вебхук: перевірка секрета, розбір оновлення, передача запису ядру.
 async function webhook(env: TelegramEnv, req: Request, onIncoming: OnIncoming): Promise<Response> {
 	const token = req.headers.get("x-telegram-bot-api-secret-token") ?? "";
@@ -57,6 +72,19 @@ export function telegramChannel(env: TelegramEnv): Channel {
 		publishText: (caption, original) => {
 			const { text, entities } = textNote(caption, original);
 			return tgSendText(env, text, entities);
+		},
+		publishTranscript: async (replyTo, transcript) => {
+			const ids: number[] = [];
+			for (const text of splitTranscript(transcript)) {
+				const sent = await tg(env, "sendMessage", {
+					chat_id: env.CHAT_ID,
+					text,
+					entities: [{ type: "expandable_blockquote", offset: 0, length: text.length }],
+					reply_parameters: { message_id: replyTo },
+				});
+				ids.push(sent.message_id);
+			}
+			return ids;
 		},
 		update: async (messageId, caption, links, original) => {
 			const entities: TgEntity[] = links.map((link) => ({ type: "text_link", ...link }));

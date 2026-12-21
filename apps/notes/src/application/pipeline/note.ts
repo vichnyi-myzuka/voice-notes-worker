@@ -78,12 +78,13 @@ export async function processNote(env: Env, ports: Ports, key: string, lastAttem
 	});
 	if (meta.tasks.length) console.log(`note ${key}: triage ${triaged ? `${triaged.length} задач` : "не вдався, нотатка без кнопки"}`);
 	const noteId = await step("noteId", async () => crypto.randomUUID());
-	// Транскрипт у Telegram не шлемо, він потрібен лише для title/summary.
 	const messageId = await step("messageId", async () => {
 		const max = isText ? channel.limits.textNote : channel.limits.caption;
 		const caption = buildCaption(meta, triaged, recordedTs(key), env.TIMEZONE, captionNotice(setup, false), max);
 		return isText ? await channel.publishText(caption, transcript) : await channel.publishRecording(source, meta.title, caption);
 	});
+	// Голосова нотатка: повний транскрипт відповіддю під аудіо (у підпис він не влізе). Текст і фото його вже показують.
+	const transcriptIds = isText || isPhoto ? [] : await step("transcriptIds", () => channel.publishTranscript(messageId, transcript));
 
 	// Зберігаємо нотатку для редагування (повторний запис при ретраї нічого не ламає).
 	const note: Note = {
@@ -93,6 +94,7 @@ export async function processNote(env: Env, ports: Ports, key: string, lastAttem
 		triage: triaged,
 		messageId,
 		recordedTs: recordedTs(key),
+		...(transcriptIds.length && { transcriptIds }),
 		...(isText && { text: true }),
 		...(setup.length && { setup }),
 	};

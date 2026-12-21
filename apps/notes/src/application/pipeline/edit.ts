@@ -54,7 +54,7 @@ export async function processEdit(env: Env, ports: Ports, key: string, noteId: s
 		const ids = Object.values(await ledger.get(noteId)).map((t) => t.id);
 		const deleted = await tracker.deleteOpenTasks(ids);
 		const closed = await closeIssues(ports, noteId); // GitHub не видаляє issues через API: закриваємо
-		await channel.remove(note.messageId);
+		for (const id of [note.messageId, ...(note.transcriptIds ?? [])]) await channel.remove(id);
 		await notes.remove(noteId, note);
 		await ledger.remove(noteId);
 		console.log(`note ${noteId} deleted by request: ${deleted} open tasks deleted in Todoist, ${closed} issues closed in GitHub`);
