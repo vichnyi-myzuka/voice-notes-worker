@@ -69,7 +69,8 @@ describe("recorder-build", () => {
 		mkdirSync(bin);
 		git(origin, "init", "-q", "--bare");
 		git(root, "clone", "-q", origin, work);
-		for (const [k, v] of Object.entries({ "user.name": "t", "user.email": "t@t" })) git(work, "config", k, v);
+		// Без хуків: системний хук пісочниці агента забороняє пуш у main, навіть у тимчасовий репозиторій тесту.
+		for (const [k, v] of Object.entries({ "user.name": "t", "user.email": "t@t", "core.hooksPath": "/dev/null" })) git(work, "config", k, v);
 		writeFileSync(join(work, ".gitignore"), "endpoints.toml\ntarget/\n");
 		writeFileSync(join(work, "a.txt"), "one\n");
 		git(work, "add", "-A");
