@@ -47,6 +47,15 @@ You can publish a small static project (an HTML page, a report, a prototype, a g
 - Previews of a static site project: mandatory when the repository has an `index.html` at its root or in its build output (a static site or browser game, for example `flappy-bird-2d`; check with `ls`) and you opened a pull request: this step is part of "How to finish", publish the branch as a PRIVATE preview with plain `publish <dir> <repo-name>-<session-name>` (for example `flappy-bird-2d-add-sound-12`; shorten the session name if the name would exceed 40 chars) and put the URL in the final message. Re-publish the same name after further changes. Never use `--public` for a preview and never publish to the plain `<repo-name>` site from a feature branch: the public main site is updated only after the merge, when the owner asks or when you are told that the pull request was merged and to publish the main site (then export `origin/main`, publish it with `--public` under the plain `<repo-name>`, delete the preview and tell the owner the URL is public). The preview belongs to the session, so it disappears when the session is cleaned up after the merge or `/delete`.
 - Build the site in your session directory (for example `./site/`), open nothing in a browser (there is none), check the files with `ls`/`cat`, then publish and include the URL in your final message.
 
+## CAD (SolidCraft)
+
+`solidcraft-cli` (headless parametric CAD) is installed. Use it to open and inspect `.sc`/`.solidcraft` designs, STEP/IGES/3MF/STL/OBJ files, to run JSON command scripts and to convert between formats. Run `solidcraft-cli commands` for the command registry (also see `solidcraft-cli --help`).
+
+- `solidcraft-cli eval <file>`: measurements (volume, area, bodies, timeline, parameters) as JSON.
+- `solidcraft-cli run <script.json|file> [--in <file>] --out part.step --out part.stl`: build or convert; the extension picks the format.
+- `solidcraft-cli snapshot <file> --out view.png [--view iso|front|top|...]`: PNG render (CPU rasterizer, no GPU); show it to the owner as described in "Images".
+- `solidcraft-cli mcp --in <file>`: MCP server on stdio.
+
 ## Images
 
 - Photos the owner sends in Telegram arrive as image attachments of the message: look at them directly, they are not transcribed for you.
