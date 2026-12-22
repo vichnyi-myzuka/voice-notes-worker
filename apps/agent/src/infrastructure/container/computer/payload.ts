@@ -5,6 +5,7 @@ import handoff from "../../../../payload/handoff.sh";
 import prePush from "../../../../payload/pre-push.sh";
 import newReportSite from "../../../../payload/new-report-site.sh";
 import publish from "../../../../payload/publish.sh";
+import recorderBuild from "../../../../payload/recorder-build.sh";
 import requestMcp from "../../../../payload/request-mcp.sh";
 import setRepo from "../../../../payload/set-repo.sh";
 import reportBugSkill from "../../../../payload/report-bug-skill.md";
@@ -48,6 +49,8 @@ export const PAYLOAD: PayloadFile[] = [
 	{ path: "/root/.claude/CLAUDE.md", mode: "644", content: agents },
 	{ path: "/usr/local/bin/publish", mode: "755", content: publish },
 	{ path: "/usr/local/bin/new-report-site", mode: "755", content: newReportSite },
+	// Збірка прошивки диктофона в окремому контейнері-збирачі (див. recorder-build.sh і infrastructure/firmware)
+	{ path: "/usr/local/bin/recorder-build", mode: "755", content: recorderBuild },
 	// Файли шаблону, які копіює new-report-site (див. report-site.ts)
 	...REPORT_SITE_FILES,
 	// Запит агента на підключення MCP посеред сесії (див. request-mcp.sh і requestedMcp у mcp.ts)

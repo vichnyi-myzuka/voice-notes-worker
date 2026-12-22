@@ -68,6 +68,16 @@ GET  /s/<id>                                           → редірект на
 
 Трейси Cloudflare (`[observability.traces]` у `wrangler.toml`) показують waterfall викликів воркера, Durable Object, R2 і `fetch`. Семплінг 0.2, бо інтерфейс OpenCode пінгує щосекунди; для розслідування конкретного запиту тимчасово постав 1.
 
+## Збирач прошивки диктофона
+
+Прошивка `vichnyi-myzuka/recorder` (ESP32-S3, Rust no_std, Xtensa) збирається не в контейнері сесій, а в окремому контейнері-збирачі: тулчейн ESP (espup, Xtensa Rust і GCC, espflash, stable Rust для тестів і `signer/`) важить ~2,5 ГБ, а fat LTO на ½ vCPU `standard-1` ішла б десятки хвилин. Збирачем володіє Durable Object `FirmwareBuilder` (`src/infrastructure/firmware`, один екземпляр `recorder`): образ `apps/agent/container/firmware/Dockerfile`, розмір 2 vCPU / 8 ГіБ / 16 ГБ (задається в `container.start`), без знімків (новий образ діє з наступного старту), засинає через 45 хв без запитів, і тоді теплий `target/` зникає.
+
+- Агент у сесії запускає `recorder-build` (`payload/recorder-build.sh`) у worktree recorder. Команда пакує в tar `meta` (коміт HEAD), `bundle` з комітами, яких нема на GitHub, і `patch` з незакоміченим (власним індексом, ігноровані файли як `endpoints.toml` не потрапляють), шле `POST http://firmware.build/jobs?mode=build|publish|publish-dirty` і читає журнал `GET /jobs/<id>?from=<байт>`, поки збірка не скінчиться (код виходу — код збірки).
+- `firmware.build` у DNS нема: `Computer` реєструє `interceptOutboundHttp("firmware.build", ctx.exports.FirmwareBuild)` перед кожним стартом контейнера сесій (і при оновленні payload у працюючому). `FirmwareBuild` (WorkerEntrypoint) пропускає лише ці два маршрути й передає їх у `FirmwareBuilder`.
+- `FirmwareBuilder` запускає контейнер, щоразу кладе `RECORDER_ENDPOINTS` і `RECORDER_FIRMWARE_KEY` файлами з правами 600 у `/root/.config/recorder/` (через stdin exec: не в env і не в аргументи) і викликає `firmware-build` з образу. Той фоном (одна збірка за раз, `flock`) клонує репозиторій з `GITHUB_TOKEN` (передається лише в env exec), бере коміт, накладає патч, кладе `endpoints.toml` і запускає `cargo build --release` (рахує попередження, крім RWX), `scripts/check-stack.sh`, `scripts/test.sh`, `espflash save-image`, а для публікації `scripts/publish-firmware.sh` (`--dirty` для `publish-dirty`).
+- Секрети прошивки є лише у воркері й контейнері-збирачі; контейнер сесій їх не бачить. Без `RECORDER_ENDPOINTS` збирач відповідає 503, без `RECORDER_FIRMWARE_KEY` працює лише `build`.
+- Перевірити образ локально: `docker build -t fwb apps/agent/container/firmware` (на Apple Silicon збирається arm64-варіант тих самих інструментів).
+
 ## SSH у контейнер
 
 `npm run ssh -w apps/agent` (сам знаходить інстанс `main`; зі своєю командою: `npm run ssh -w apps/agent -- ls /workspace`) або вручну `npx wrangler containers ssh <INSTANCE_ID>` (id: `npx wrangler containers instances`). Якщо ключ має пароль, додай його в агент: `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` (інакше wrangler відповідає `Permission denied (publickey)`). Публічний ed25519-ключ лежить у `wrangler.toml` (`[[containers.authorized_keys]]`), порту назовні немає, вхід лише через твій акаунт Cloudflare. Контейнер має вже працювати: SSH його не будить і **не утримує від сну**. Зміни, зроблені через SSH, воркер не бачить, тож після роботи виконай `POST /api/computer/snapshot` (за Access), інакше вони зникнуть разом із диском при сні. Агент не має доступу до `wrangler` і акаунта Cloudflare.
@@ -85,6 +95,8 @@ npx wrangler secret put OPENCODE_PASSWORD          # довгий випадко
 npx wrangler secret put ANTHROPIC_API_KEY          # або OPENAI_API_KEY: ключ моделі для OpenCode; той самий OPENAI_API_KEY вмикає gpt-6-luna для маршрутизації задач і голосу в чаті (без нього Gemma 4)
 npx wrangler secret put CLAUDE_CODE_OAUTH_TOKEN    # або замість ключа: токен підписки Claude (див. «Підписка Claude»)
 npx wrangler secret put GITHUB_TOKEN               # необов'язково: для приватних репозиторіїв і пушу гілок
+npx wrangler secret put RECORDER_ENDPOINTS < ~/code/recorder/endpoints.toml       # необов'язково: збирач прошивки диктофона (див. «Збирач прошивки»)
+npx wrangler secret put RECORDER_FIRMWARE_KEY < ~/.config/recorder/firmware.key   # необов'язково: підпис і публікація прошивки
 
 # 3. Деплой (перші хвилини після нього контейнери ще розгортаються)
 npm run deploy

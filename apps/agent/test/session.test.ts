@@ -22,6 +22,11 @@ function fakeContainer() {
 		running: false,
 		images: { base: "image" },
 		starts: [] as Record<string, unknown>[],
+		// Перехоплення вихідного HTTP: адреса, обробник і скільки стартів було на момент реєстрації.
+		intercepts: [] as { addr: string; handler: unknown; startsBefore: number }[],
+		async interceptOutboundHttp(addr: string, handler: unknown) {
+			container.intercepts.push({ addr, handler, startsBefore: container.starts.length });
+		},
 		snapshots: new Map<string, { sessions: string[] }>(),
 		failRestore: false,
 		broken: false, // відновлення зі знімка не вдалося: OpenCode не відповідає
@@ -145,7 +150,7 @@ function fakeContainer() {
 	return { container, opencode };
 }
 
-function setup(extraEnv: Record<string, string> = {}) {
+function setup(extraEnv: Record<string, string> = {}, exports?: Record<string, unknown>) {
 	const { container, opencode } = fakeContainer();
 	const store = new Map<string, unknown>();
 	const alarm = { at: null as number | null };
@@ -162,6 +167,7 @@ function setup(extraEnv: Record<string, string> = {}) {
 		},
 		blockConcurrencyWhile: (fn: () => Promise<void>) => fn(),
 		waitUntil: (p: Promise<unknown>) => void background.push(p),
+		exports,
 	};
 	const env = { OPENCODE_PASSWORD: "pw", ANTHROPIC_API_KEY: "ak", GITHUB_TOKEN: undefined, ...extraEnv };
 	const session = new AgentSession(ctx as unknown as DurableObjectState, env as never);
@@ -194,6 +200,15 @@ describe("AgentSession", () => {
 		expect(opencode.execs).toEqual([{ cmd: ["session-prep", ID, "me/app"], env: { HOME: "/root", GITHUB_TOKEN: "gh" } }]);
 		expect(opencode.directories).toEqual([`/workspace/sessions/${ID}`]); // worktree сесії
 		expect(opencode.auths).toEqual(new Set([`Basic ${btoa("opencode:pw")}`]));
+	});
+
+	it("збирач прошивки: http://firmware.build перехоплюється до старту контейнера, а секрети прошивки в контейнер сесій не йдуть", async () => {
+		const handler = { fetch: () => new Response("") };
+		const { session, container } = setup({ RECORDER_ENDPOINTS: "[firmware]", RECORDER_FIRMWARE_KEY: "key" }, { FirmwareBuild: handler });
+		await session.start(ID, { prompt: "Збери прошивку", repo: "vichnyi-myzuka/recorder" });
+		expect(container.intercepts[0]).toEqual({ addr: "firmware.build", handler, startsBefore: 0 });
+		expect(container.starts[0].env).not.toHaveProperty("RECORDER_ENDPOINTS");
+		expect(container.starts[0].env).not.toHaveProperty("RECORDER_FIRMWARE_KEY");
 	});
 
 	it("з токеном підписки: токен іде в контейнер, Claude Agent підключається один раз за старт, сесії — з його моделлю", async () => {
@@ -341,7 +356,7 @@ describe("AgentSession", () => {
 			await session.start(ID, { prompt: "Задача" });
 			expect(opencode.syncs).toHaveLength(1);
 			const byPath = Object.fromEntries(opencode.syncs[0].map((f) => [f.path, f]));
-			expect(Object.keys(byPath).filter((path) => !path.startsWith("/usr/local/share/report-site/") && !path.includes("/skills/") || path.includes("/skills/report-site/") || path.includes("/skills/report-bug/")).sort()).toEqual(["/root/.claude/CLAUDE.md", "/root/.claude/skills/report-bug/SKILL.md", "/root/.claude/skills/report-site/SKILL.md", "/root/.config/opencode/AGENTS.md", "/root/.config/opencode/opencode.json", "/root/.config/opencode/skills/report-bug/SKILL.md", "/root/.config/opencode/skills/report-site/SKILL.md", "/usr/local/bin/handoff", "/usr/local/bin/new-report-site", "/usr/local/bin/publish", "/usr/local/bin/request-mcp", "/usr/local/bin/session-prep", "/usr/local/bin/set-repo", "/usr/local/lib/git-hooks/pre-push"]);
+			expect(Object.keys(byPath).filter((path) => !path.startsWith("/usr/local/share/report-site/") && !path.includes("/skills/") || path.includes("/skills/report-site/") || path.includes("/skills/report-bug/")).sort()).toEqual(["/root/.claude/CLAUDE.md", "/root/.claude/skills/report-bug/SKILL.md", "/root/.claude/skills/report-site/SKILL.md", "/root/.config/opencode/AGENTS.md", "/root/.config/opencode/opencode.json", "/root/.config/opencode/skills/report-bug/SKILL.md", "/root/.config/opencode/skills/report-site/SKILL.md", "/usr/local/bin/handoff", "/usr/local/bin/new-report-site", "/usr/local/bin/publish", "/usr/local/bin/recorder-build", "/usr/local/bin/request-mcp", "/usr/local/bin/session-prep", "/usr/local/bin/set-repo", "/usr/local/lib/git-hooks/pre-push"]);
 			expect(byPath["/usr/local/bin/publish"].mode).toBe("755");
 			expect(byPath["/root/.config/opencode/AGENTS.md"].content).toContain("Publishing small static sites");
 			expect(byPath["/root/.claude/CLAUDE.md"].content).toBe(byPath["/root/.config/opencode/AGENTS.md"].content);
@@ -351,6 +366,7 @@ describe("AgentSession", () => {
 			expect(Object.keys(byPath).filter((path) => path.includes("/skills/") && !path.includes("/skills/report-site/") && !path.includes("/skills/report-bug/"))).toEqual([]); // скіли процесу лежать в образі, не в payload
 			expect(byPath["/root/.config/opencode/AGENTS.md"].content).toContain("`grilling`");
 			expect(byPath["/usr/local/bin/new-report-site"].mode).toBe("755");
+			expect(byPath["/usr/local/bin/recorder-build"].mode).toBe("755");
 			expect(byPath["/usr/local/share/report-site/package.json"].content).toContain('"name": "report-site"');
 		});
 

@@ -1,4 +1,5 @@
 import type { AgentSession } from "./infrastructure/container";
+import type { FirmwareBuilder } from "./infrastructure/firmware";
 
 // Прив'язки й секрети воркера агента (див. wrangler.toml і README), розкладені на групи: кожен модуль просить лише ту, що йому
 // потрібна (`Pick`-подібні типи нижче), а повний `Env` складається лише в `index.ts` і в Durable Object.
@@ -79,6 +80,16 @@ export interface McpEnv {
 	GOOGLE_CLIENT_SECRET?: string;
 }
 
-export interface Env extends AccessEnv, ContainerEnv, ChatEnv, GithubEnv, PublishEnv, McpEnv {
+// Збирач прошивки диктофона (vichnyi-myzuka/recorder, див. infrastructure/firmware): окремий контейнер з тулчейном ESP.
+// Секрети потрапляють лише в нього (файлами в /root/.config/recorder), не в контейнер сесій.
+export interface FirmwareEnv {
+	FIRMWARE_BUILDER: DurableObjectNamespace<FirmwareBuilder>;
+	// Вміст endpoints.toml прошивки (адреси й секрети, що build.rs вшиває в прошивку; [firmware] url і publish_secret для публікації)
+	RECORDER_ENDPOINTS?: string;
+	// Приватний ключ підпису Ed25519 (hex, як ~/.config/recorder/firmware.key): без нього лише збірка, без публікації
+	RECORDER_FIRMWARE_KEY?: string;
+}
+
+export interface Env extends AccessEnv, ContainerEnv, ChatEnv, GithubEnv, PublishEnv, McpEnv, FirmwareEnv {
 	AGENT_SESSION: DurableObjectNamespace<AgentSession>;
 }
