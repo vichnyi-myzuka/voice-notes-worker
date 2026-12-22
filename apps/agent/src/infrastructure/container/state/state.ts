@@ -26,7 +26,8 @@ export const lastKey = (postId: number) => `last:${postId}`;
 export const refKey = (key: string) => `ref:${key}`;
 
 // Остання відповідь агента для диктофона (тип DeviceReplyRecord — у domain): reply:<id сесії>.
-export const replyKey = (id: string) => `reply:${id}`;
+export const REPLY_PREFIX = "reply:";
+export const replyKey = (id: string) => `${REPLY_PREFIX}${id}`;
 
 export const LIMIT_PREFIX = "limit:";
 export const limitKey = (id: string) => `${LIMIT_PREFIX}${id}`;

@@ -34,6 +34,8 @@ export interface SessionStore {
 	reply(id: string): Promise<DeviceReplyRecord | undefined>;
 	saveReply(id: string, reply: DeviceReplyRecord): Promise<void>;
 	dropReply(id: string): Promise<unknown>;
+	// Скидання диска: усі записи сесій, спостережень, завдань, питань, лімітів і відповідей зникають (самі сесії OpenCode вже втрачено).
+	dropAll(): Promise<void>;
 }
 
 // Планувальник: коли воркер має прокинутись (alarm) і як лишити роботу у фоні після відповіді.
