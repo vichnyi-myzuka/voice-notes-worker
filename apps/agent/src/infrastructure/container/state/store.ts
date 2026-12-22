@@ -1,5 +1,5 @@
-import type { SessionStore as SessionStorePort } from "../../../domain/agent";
-import { FORM_PREFIX, LIMIT_PREFIX, SESSION_PREFIX, WATCH_PREFIX, formKey, jobKey, limitKey, sessionId, sessionKey, watchId, watchKey, type Job, type LimitWait, type PendingForm, type Tracked, type Watch } from "./state";
+import type { DeviceReplyRecord, SessionStore as SessionStorePort } from "../../../domain/agent";
+import { FORM_PREFIX, LIMIT_PREFIX, replyKey, SESSION_PREFIX, WATCH_PREFIX, formKey, jobKey, limitKey, sessionId, sessionKey, watchId, watchKey, type Job, type LimitWait, type PendingForm, type Tracked, type Watch } from "./state";
 
 const JOB_PREFIX = jobKey("");
 
@@ -104,5 +104,17 @@ export class SessionStore implements SessionStorePort {
 
 	async limits(): Promise<[string, LimitWait][]> {
 		return [...(await this.storage.list<LimitWait>({ prefix: LIMIT_PREFIX }))].map(([key, w]) => [key.slice(LIMIT_PREFIX.length), w]);
+	}
+
+	reply(id: string): Promise<DeviceReplyRecord | undefined> {
+		return this.storage.get<DeviceReplyRecord>(replyKey(id));
+	}
+
+	saveReply(id: string, reply: DeviceReplyRecord): Promise<void> {
+		return this.storage.put(replyKey(id), reply);
+	}
+
+	dropReply(id: string): Promise<unknown> {
+		return this.storage.delete(replyKey(id));
 	}
 }

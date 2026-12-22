@@ -125,6 +125,8 @@ npx wrangler deploy
 
 Налаштування: `cd apps/agent && npx wrangler secret put SHORTCUT_SECRET`, а в Cloudflare Access до політики Bypass додай шлях `shortcut` (див. `docs/agent-chat.md`).
 
+Диктофон (ESP32) ходить на `/device/*` воркера агента: `npx wrangler secret put DEVICE_SECRET` і шлях `device` у політиці Bypass (див. «Диктофон» у `docs/agent-chat.md`).
+
 Проєкти, мітки й задачі шорткат не надсилає: воркер бере їх із Todoist сам. Будь-які інші поля форми ігноруються.
 
 ## Тести, lint і git-хуки

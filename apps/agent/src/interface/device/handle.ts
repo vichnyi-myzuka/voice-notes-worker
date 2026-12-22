@@ -1,0 +1,70 @@
+import { safeEqual, type Llm } from "@voice-notes/core";
+import type { Device } from "../../domain/agent";
+import { REPLY_MAX, TITLE_MAX, display } from "../../application/device";
+import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, VOICE_HINT, withDeadline } from "../../application/voice";
+import type { DeviceEnv } from "../../env";
+
+// Диктофон (ESP32, vichnyi-myzuka/recorder) дивиться на сесії агента й відповідає голосом. Cloudflare Access він не вміє, тому
+// /device/* стоїть повз Access (як /shortcut, див. docs/adr/0003-webhooks-bypass-access.md), а захист — секрет у заголовку
+// `x-secret` (DEVICE_SECRET, порівняння сталим часом). Усі відповіді — text/plain, поля через табуляцію, текст зведений до шрифту OLED.
+//
+//   GET  /device/sessions                          → перший рядок кількість, далі `id<TAB>стан<TAB>назва`
+//   GET  /device/sessions/<id>[?since=<rev>]       → `rev<TAB>стан`, далі текст останньої відповіді агента (без тіла, якщо since = rev)
+//   POST /device/sessions/<id>/reply?based_on=<rev> → multipart з полем audio: 200 ok | 409 stale | 422 порожньо | 404
+export const DEVICE_PATH = "/device";
+
+const ID = /^[a-z0-9-]{8,64}$/;
+const U32 = /^\d{1,10}$/;
+
+const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+
+export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm }: { agent: Device; llm: Llm }): Promise<Response> {
+	if (!env.DEVICE_SECRET) return text("DEVICE_SECRET is not configured", 503);
+	if (!(await safeEqual(req.headers.get("x-secret") ?? "", env.DEVICE_SECRET))) return text("forbidden", 403);
+
+	const url = new URL(req.url);
+	if (url.pathname === `${DEVICE_PATH}/sessions`) {
+		if (req.method !== "GET") return text("method not allowed", 405);
+		const sessions = await agent.deviceSessions();
+		return text([String(sessions.length), ...sessions.map((s) => `${s.id}\t${s.status}\t${display(s.title, TITLE_MAX)}`)].join("\n"));
+	}
+
+	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply)?$/);
+	if (!route || !ID.test(route[1])) return text("not found", 404);
+	const [, id, reply] = route;
+	if (!reply) return req.method === "GET" ? current(agent, id, url.searchParams.get("since")) : text("method not allowed", 405);
+	return req.method === "POST" ? answer(req, agent, llm, id, url.searchParams.get("based_on")) : text("method not allowed", 405);
+}
+
+async function current(agent: Device, id: string, since: string | null): Promise<Response> {
+	const reply = await agent.deviceReply(id);
+	if (!reply) return text("unknown session", 404);
+	const head = `${reply.rev}\t${reply.status}`;
+	const body = since !== null && U32.test(since) && Number(since) === reply.rev ? "" : display(reply.text, REPLY_MAX);
+	return text(body ? `${head}\n${body}` : head);
+}
+
+async function answer(req: Request, agent: Device, llm: Llm, id: string, basedOn: string | null): Promise<Response> {
+	if (basedOn === null || !U32.test(basedOn)) return text("based_on is required", 400);
+	if (!(req.headers.get("content-type") ?? "").startsWith("multipart/form-data")) return text("multipart/form-data expected", 400);
+	const audio = (await req.formData().catch(() => null))?.get("audio");
+	if (!audio || typeof audio === "string") return text("missing audio field", 400);
+	const data = await audio.arrayBuffer();
+	if (data.byteLength === 0) return text("empty audio", 400);
+	// Невідому сесію відсікаємо до Whisper: розшифровка коштує часу й грошей.
+	if (!(await agent.deviceReply(id))) return text("unknown session", 404);
+
+	let spoken: string;
+	try {
+		spoken = (await withDeadline(llm.transcribe(data, audio.type || "audio/ogg", VOICE_HINT), TRANSCRIBE_DEADLINE_MS)).trim();
+	} catch (err) {
+		console.error("device transcribe failed:", err);
+		return text(err instanceof TranscribeTimeout ? "transcribe timeout" : "transcribe failed", err instanceof TranscribeTimeout ? 504 : 502);
+	}
+	if (!spoken) return text("empty transcript", 422);
+
+	// based_on звіряється вже після розшифровки (агент міг написати нове), перевірка й передача — усередині Durable Object.
+	const outcome = await agent.deviceResume(id, spoken, Number(basedOn));
+	if (outcome === "unknown") return text("unknown session", 404);
+	return outcome === "stale" ? text("stale", 409) : text("ok");
+}

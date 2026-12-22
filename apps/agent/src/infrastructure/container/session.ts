@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../../env";
-import { folderFor, type McpAnswer, type McpName, type OAuthMcpName, type ImageRef, type DeployInfo, type PostRef, type AgentStatus, ComputerInfo, ConnectionsInfo, RemovedSession, FoundSession, SessionReport, SnapshotInfo, StartInput, WatchTarget } from "../../domain/agent";
+import { folderFor, type McpAnswer, type McpName, type OAuthMcpName, type ImageRef, type DeployInfo, type PostRef, type AgentStatus, ComputerInfo, ConnectionsInfo, DeviceReply, DeviceSession, ReplyOutcome, RemovedSession, FoundSession, SessionReport, SnapshotInfo, StartInput, WatchTarget } from "../../domain/agent";
 import { stopwatch } from "../../timing";
 import { removeTopic } from "../chat";
 import { CLEANUP } from "./computer";
@@ -8,6 +8,7 @@ import { Computer } from "./computer";
 import { Workspace } from "./computer";
 import { SUMMARY_MAX, WATCH_INTERVAL_MS, WATCH_MAX_MS, maxCostUsd, maxTokens, progressMs, publishEnv } from "./config";
 import { workersLlm } from "@voice-notes/core";
+import { Device } from "../../application/device";
 import { Mcp } from "../../application/mcp";
 import { Forms, Posts, Progress } from "../../application/progress";
 import { loadImages } from "./progress";
@@ -44,6 +45,7 @@ export class AgentSession extends DurableObject<Env> {
 	private readonly progress: Progress;
 	private readonly watcher: Watcher;
 	private readonly handoffs: Handoffs;
+	private readonly device: Device;
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.computer = new Computer(ctx, env);
@@ -81,6 +83,17 @@ export class AgentSession extends DurableObject<Env> {
 			start: (id, input) => this.start(id, input),
 			followUp: (id, text, images) => this.followUp(id, text, images),
 			watch: (id, target) => this.watcher.watch(id, target),
+		});
+		this.device = new Device({
+			store: this.store,
+			opencode: opencodeClient(() => this.computer.opencode()),
+			container: containerOf(this.computer),
+			// Як follow-up з чату: сесія з постом знову показує «Працює», сесія з веб-API просто отримує уточнення.
+			resume: (id, tracked, text) => {
+				const post = tracked.post;
+				const target = post?.chatId && post.url ? { chatId: post.chatId, url: post.url, ...(post.threadId && { threadId: post.threadId }) } : undefined;
+				return this.jobs.resume(id, text, target);
+			},
 		});
 		this.computer.applyInactivityTimeout();
 	}
@@ -190,7 +203,7 @@ export class AgentSession extends DurableObject<Env> {
 			sw.mark("prepare");
 			const ocId = await createSession(this.opencode(), input.prompt.slice(0, 80), directory, this.computer.model(input.model));
 			sw.mark("create");
-			await this.store.saveSession(id, { ocId, repo: input.repo, folder, ...(input.model && { model: input.model }), ...Mcp.flags(wanted) } satisfies Tracked);
+			await this.store.saveSession(id, { ocId, at: Date.now(), repo: input.repo, folder, ...(input.model && { model: input.model }), ...Mcp.flags(wanted) } satisfies Tracked);
 			const notes = Mcp.missing(input, wanted);
 			await prompt(this.opencode(), ocId, notes.length ? `${input.prompt}\n\n(Системна примітка: ${notes.join(" ")})` : input.prompt, await this.images(input.images));
 			sw.mark("prompt");
@@ -213,12 +226,19 @@ export class AgentSession extends DurableObject<Env> {
 			});
 			await this.store.saveSession(id, { ...tracked, ocId } satisfies Tracked);
 		}
+		await this.touch(id);
 		await this.servers.refresh(id, tracked);
 		this.progress.asked(id, text);
 		await this.limits.forget(id);
 		await this.forms.cancel(id, text); // текст замість кнопки: відкрите питання не чекає далі
 		await prompt(this.opencode(), ocId, text, await this.images(images));
 		await this.computer.markActive();
+	}
+
+	// Час останньої активності сесії (для порядку в списку диктофона): запис читається заново, щоб не затерти зміни за час очікувань.
+	private async touch(id: string): Promise<void> {
+		const current = await this.store.session(id);
+		if (current) await this.store.saveSession(id, { ...current, at: Date.now() } satisfies Tracked);
 	}
 
 	// Фото з Telegram → вкладення для моделі (без BOT_TOKEN, напр. у тестах, їх немає).
@@ -238,6 +258,19 @@ export class AgentSession extends DurableObject<Env> {
 		await this.store.saveSession(id, { ...tracked, model: requested } satisfies Tracked);
 		await this.posts.refreshHeader(id).catch((err) => console.error("refresh header failed:", err)); // пост показує модель
 		return true;
+	}
+
+	// Диктофон (див. Device).
+	deviceSessions(): Promise<DeviceSession[]> {
+		return this.device.deviceSessions();
+	}
+
+	deviceReply(id: string): Promise<DeviceReply | undefined> {
+		return this.device.deviceReply(id);
+	}
+
+	deviceResume(id: string, text: string, basedOn: number): Promise<ReplyOutcome> {
+		return this.device.deviceResume(id, text, basedOn);
 	}
 
 	// Id сесії OpenCode для прямого посилання (контейнер не будимо). Прийняте, але ще не запущене завдання теж «є» (повторна
@@ -310,6 +343,7 @@ export class AgentSession extends DurableObject<Env> {
 		});
 		await this.store.dropSession(id);
 		await this.store.dropWatch(id);
+		await this.store.dropReply(id);
 		this.progress.removed(id);
 		if (tracked.post) await this.posts.forget(tracked.post.postId);
 		// Тема сесії зникає разом із нею (усі шляхи видалення — чат, кнопка, веб, мердж PR — проходять тут).

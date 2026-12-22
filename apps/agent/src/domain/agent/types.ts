@@ -143,5 +143,21 @@ export type McpLogin = {
 	loginConnected(name: OAuthMcpName): Promise<boolean>;
 };
 
+// Диктофон (/device/*): список активних сесій, остання відповідь агента й голосова відповідь. Контейнер, що спить, не будиться.
+export type DeviceSession = { id: string; status: AgentStatus; title: string };
+// rev: лічильник відповідей агента, що лише росте й змінюється також коли текст поточної відповіді виріс; рівність rev — «текст не змінився».
+export type DeviceReply = { rev: number; status: AgentStatus; text: string };
+export type ReplyOutcome = "ok" | "stale" | "unknown";
+
+export type Device = {
+	// Найновіші за активністю першими, не більше 20; назви сирі (чистить інтерфейс).
+	deviceSessions(): Promise<DeviceSession[]>;
+	// undefined — сесії немає. Для сесії зі сплячим контейнером — останній відомий текст зі сховища (rev 0 і порожньо, якщо його нема).
+	deviceReply(id: string): Promise<DeviceReply | undefined>;
+	// Передає text у сесію як уточнення (як resume), але лише якщо rev відповіді досі дорівнює basedOn; перевірка й постановка
+	// в чергу йдуть без переривань усередині Durable Object. stale — агент написав нове, у сесію нічого не передано.
+	deviceResume(id: string, text: string, basedOn: number): Promise<ReplyOutcome>;
+};
+
 // Усе разом: те, що реалізує адаптер (infrastructure/container). Обробники беруть лише потрібну частину.
-export type Agent = Sessions & Computer & Deploys & McpLogin;
+export type Agent = Sessions & Computer & Deploys & McpLogin & Device;
