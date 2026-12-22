@@ -45,6 +45,23 @@ public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAO9Obaqo+AAXqqVhu7/Jv9mUE2hGR
 name = "AGENT_SESSION"
 class_name = "AgentSession"
 
+# Збирач прошивки диктофона (src/infrastructure/firmware): окремий контейнер з тулчейном ESP і більшим розміром (задається в
+# ctx.container.start), без знімків. Сесії звертаються до нього через http://firmware.build (команда recorder-build).
+[[containers]]
+class_name = "FirmwareBuilder"
+scheduling_policy = "durable_object"
+
+[containers.images.firmware]
+dockerfile = "./container/firmware/Dockerfile"
+
+[[durable_objects.bindings]]
+name = "FIRMWARE_BUILDER"
+class_name = "FirmwareBuilder"
+
 [exports.AgentSession]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.FirmwareBuilder]
 type = "durable-object"
 storage = "sqlite"

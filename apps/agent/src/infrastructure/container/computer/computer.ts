@@ -7,6 +7,7 @@ import { IMAGE_MAX_BYTES } from "../../../application/progress";
 import { OPENCODE_PORT, basicAuth, connectClaudeAgent, hasModel, isAnyBusy, isReady, type ModelRef, type Opencode } from "../opencode";
 import { PAYLOAD, PAYLOAD_HASH, WRITER } from "./payload";
 import { computerKey, type SavedSnapshot } from "../state";
+import { FIRMWARE_HOST } from "../../firmware/host";
 
 // Спільний комп'ютер агента: єдиний контейнер з OpenCode. Тут його життєвий цикл (старт зі знімка чи образу, очікування
 // готовності, розкладання payload, знімки диска, скидання) і доступ до OpenCode. Про сесії, пости й чат модуль нічого не знає.
@@ -110,11 +111,19 @@ export class Computer {
 	// бути зроблений до останнього деплою) і для працюючого контейнера, якщо вміст змінився. Образ при цьому не чіпається.
 	private async syncPayload(force: boolean): Promise<void> {
 		if (!force && (await this.ctx.storage.get<string>(computerKey.payloadHash)) === PAYLOAD_HASH) return;
+		await this.interceptFirmware(); // і для контейнера, що працював ще до деплою з recorder-build
 		const stdin = new Blob([JSON.stringify(PAYLOAD)]).stream(); // не через env: ліміт 128 KiB на змінну (E2BIG)
 		const proc = await this.ctx.container!.exec(["node", "-e", WRITER], { cwd: "/", env: { HOME: "/root" }, stdin });
 		const out = await proc.output();
 		if (out.exitCode !== 0) throw new Error(`payload sync failed (${out.exitCode}): ${new TextDecoder().decode(out.stderr).trim()}`);
 		await this.ctx.storage.put(computerKey.payloadHash, PAYLOAD_HASH);
+	}
+
+	// http://firmware.build з контейнера сесій іде у FirmwareBuild (збирач прошивки, команда recorder-build). Перехоплення живе до
+	// зупинки контейнера, повторна реєстрація лише замінює обробник. Без ctx.exports (тести) нічого не робить.
+	private async interceptFirmware(): Promise<void> {
+		const handler = (this.ctx.exports as unknown as Partial<Record<string, Fetcher>> | undefined)?.FirmwareBuild;
+		if (handler) await this.ctx.container!.interceptOutboundHttp(FIRMWARE_HOST, handler);
 	}
 
 	// Запускає контейнер зі знімка диска або з образу.
@@ -123,6 +132,7 @@ export class Computer {
 		const container = this.ctx.container!;
 		console.log(snapshot ? `container start from snapshot ${snapshot.id}` : `container start from image (${reason})`);
 		await this.ctx.storage.put(computerKey.launchedImage, snapshot ? snapshot.image : container.images.base); // з якого образу контейнер насправді
+		await this.interceptFirmware();
 		container.start({
 			...(snapshot ? { containerSnapshot: { id: snapshot.id } } : { image: container.images.base }),
 			instance: "standard-1",

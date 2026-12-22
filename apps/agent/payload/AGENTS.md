@@ -56,6 +56,15 @@ You can publish a small static project (an HTML page, a report, a prototype, a g
 - `solidcraft-cli snapshot <file> --out view.png [--view iso|front|top|...]`: PNG render (CPU rasterizer, no GPU); show it to the owner as described in "Images".
 - `solidcraft-cli mcp --in <file>`: MCP server on stdio.
 
+## Recorder firmware (vichnyi-myzuka/recorder)
+
+This container has no ESP toolchain, so do not try to install one or run `cargo build` for the firmware here. Firmware builds run in a separate builder container through `recorder-build`, from the recorder worktree:
+
+- `recorder-build`: builds what you have (HEAD, plus unpushed commits and uncommitted changes, which it sends along) and runs the repository checks: `cargo build --release` (a normal build has exactly one linker warning about RWX; any other warning is new and must be fixed), `scripts/check-stack.sh`, `scripts/test.sh`, `espflash save-image`. It prints the builder log live and exits with the build's exit code. A cold build takes several minutes, so run it with a long tool timeout (at least 30 minutes); if it gets interrupted, `recorder-build --status <job>` follows the same job again. One build runs at a time (`busy` means wait and retry).
+- `recorder-build --publish`: also signs the image and publishes it to the owner's OTA server (`scripts/publish-firmware.sh`); requires a clean worktree (commit first). `recorder-build --publish-dirty` publishes with uncommitted changes (`--dirty`). The board installs only a build number higher than the one it runs (number = `git rev-list --count HEAD`), so for repeated tests commit each change on your branch and use `--publish`. Publish when the owner asks or when they asked you to get a change onto their device for testing; say in the final message which version and build number you published.
+- You cannot flash over USB and cannot see the device: the owner installs a published build via Settings → Firmware and reports back. Say "built and published", not "works", until the owner confirms.
+- The firmware secrets (`endpoints.toml`, signing key) live only in the builder; they are not in this container and must never be requested, printed or committed.
+
 ## Images
 
 - Photos the owner sends in Telegram arrive as image attachments of the message: look at them directly, they are not transcribed for you.

@@ -8,6 +8,7 @@ import { MANAGED_PATH, handleManagedBotCreated, handleManagedWebhook, sendNewBot
 import { SHORTCUT_PATH, TELEGRAM_PATH, handleShortcut, handleTelegram, parseRepos } from "./interface/telegram";
 
 export { AgentSession } from "./infrastructure/container";
+export { FirmwareBuild, FirmwareBuilder } from "./infrastructure/firmware";
 export type { Env } from "./env";
 
 export default {
