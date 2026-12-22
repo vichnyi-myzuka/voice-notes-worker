@@ -88,6 +88,10 @@
 
 Доступ лише для читання: запитуються тільки права `offline_access user:read account:read`, змінити їх конфігурацією не можна (запис навмисно не підтримується). Агент сесії — `cloudflare` (`payload/cloudflare-agent.md`: лише дивитись; якщо задача потребує змін, дає власнику кроки), а разом з іншими сервісами — `assistant`. Дані акаунта приватні: лише приватні сайти. Токен у запущеній сесії оновлюється так само, як у Сільпо (PUT у OpenCode при кожному новому повідомленні). Підпис у пості для інструментів — «викликає Cloudflare: …».
 
+## SolidCraft (CAD у контейнері)
+
+В образі контейнера встановлено `solidcraft-cli` ([tangency-labs/solidcraft](https://github.com/tangency-labs/solidcraft), відкритий параметричний CAD на Rust): headless-версія без вікна й GPU. Агент відкриває `.sc`/`.solidcraft`, STEP, IGES, 3MF, STL, OBJ, запускає JSON-скрипти команд, міряє (`eval`), конвертує (`run --out`), малює PNG (`snapshot`, CPU-растеризатор) і може підняти MCP (`mcp`). Версію й SHA-256 архіву (x86_64 і aarch64) зафіксовано в `container/Dockerfile` (`SOLIDCRAFT_VERSION`); про команду агент дізнається з розділу «CAD (SolidCraft)» у `payload/AGENTS.md`. Контейнер зі старого знімка, зібраного до цієї зміни, бінарника не матиме до скидання знімка (`/update`).
+
 ## Як додати новий MCP-сервіс
 
 Сервіс додається записом у `MCP_SERVICES` (`domain/agent/mcp.ts`: емодзі, назва, чи змінює дані, чи має вхід OAuth) і по одному запису в кожному `Record<McpName, …>`, на яких tsc підкаже, чого бракує: сервер і інструкції агента (`MCP_SERVERS` у `payload.ts`), префікс у чаті (`MCP_PREFIXES` у `application/task/prefixes.ts`), назва прапорця у відповіді роутера (`ROUTE_KEYS` у `application/task/route.ts`), для OAuth ще вхід у `mcpLogins` (`logins.ts`). Маршрути `/<сервіс>/login` і `/callback`, прапорці в записі сесії й підключення посеред сесії працюють самі.
