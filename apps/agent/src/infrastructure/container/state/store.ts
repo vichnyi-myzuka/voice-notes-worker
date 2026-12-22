@@ -1,5 +1,5 @@
 import type { DeviceReplyRecord, SessionStore as SessionStorePort } from "../../../domain/agent";
-import { FORM_PREFIX, LIMIT_PREFIX, replyKey, SESSION_PREFIX, WATCH_PREFIX, formKey, jobKey, limitKey, sessionId, sessionKey, watchId, watchKey, type Job, type LimitWait, type PendingForm, type Tracked, type Watch } from "./state";
+import { FORM_PREFIX, LIMIT_PREFIX, REPLY_PREFIX, replyKey, SESSION_PREFIX, WATCH_PREFIX, formKey, jobKey, limitKey, sessionId, sessionKey, watchId, watchKey, type Job, type LimitWait, type PendingForm, type Tracked, type Watch } from "./state";
 
 const JOB_PREFIX = jobKey("");
 
@@ -116,5 +116,12 @@ export class SessionStore implements SessionStorePort {
 
 	dropReply(id: string): Promise<unknown> {
 		return this.storage.delete(replyKey(id));
+	}
+
+	// Усі записи сесій (див. SessionStore.dropAll): за префіксами, пости й деплої (deploy:/last:/ref:) не чіпаємо.
+	async dropAll(): Promise<void> {
+		for (const prefix of [SESSION_PREFIX, WATCH_PREFIX, JOB_PREFIX, FORM_PREFIX, LIMIT_PREFIX, REPLY_PREFIX]) {
+			await Promise.all([...(await this.storage.list({ prefix })).keys()].map((key) => this.storage.delete(key)));
+		}
 	}
 }

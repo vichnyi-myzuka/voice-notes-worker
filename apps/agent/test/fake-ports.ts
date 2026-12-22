@@ -36,6 +36,9 @@ export function fakeStore(): SessionStore {
 		reply: async (id) => replies.get(id),
 		saveReply: async (id, r) => void replies.set(id, r),
 		dropReply: async (id) => replies.delete(id),
+		dropAll: async () => {
+			for (const m of [sessions, watches, jobs, limits, forms, replies]) m.clear();
+		},
 	};
 }
 

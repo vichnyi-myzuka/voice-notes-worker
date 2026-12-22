@@ -160,8 +160,11 @@ export class AgentSession extends DurableObject<Env> {
 		return this.computer.snapshot();
 	}
 
-	resetComputer(unlessBusy = false): Promise<boolean> {
-		return this.computer.reset(unlessBusy);
+	// Скидання диска губить історію OpenCode, тож записів про сесії (диктофон показував би їх «мертвими») теж не лишаємо.
+	async resetComputer(unlessBusy = false): Promise<boolean> {
+		if (!(await this.computer.reset(unlessBusy))) return false;
+		await this.store.dropAll();
+		return true;
 	}
 
 	async info(): Promise<ComputerInfo> {

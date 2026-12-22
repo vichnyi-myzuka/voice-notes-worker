@@ -480,8 +480,9 @@ describe("AgentSession", () => {
 		expect(await session.resetComputer()).toBe(true);
 		expect(container.running).toBe(false);
 		expect(store.has("snapshot")).toBe(false);
+		expect(await session.deviceSessions()).toEqual([]); // записи сесій зникли разом з диском
 		opencode.busy.clear();
-		await session.followUp(ID, "Далі");
+		await session.start("new-0001", { prompt: "Нова" });
 		expect(container.starts.at(-1)).toMatchObject({ image: "image" }); // знімка немає: старт із образу
 	});
 
@@ -1783,7 +1784,7 @@ describe("AgentSession", () => {
 			expect(container.starts[1]).not.toHaveProperty("image");
 			expect(opencode.seq).toBe(1); // сесія та сама, історія на місці
 			await session.resetComputer();
-			await session.followUp(ID, "Ще");
+			await session.start("fresh-0002", { prompt: "Ще" });
 			expect(container.starts[2]).toMatchObject({ image: "image2" }); // новий образ лише після /update
 		});
 
