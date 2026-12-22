@@ -1,4 +1,4 @@
-import type { Agent, DeployInfo, McpAnswer, McpName, OAuthMcpName, ImageRef, PostRef, AgentStatus, ComputerInfo, ConnectionsInfo, RemovedSession, FoundSession, SessionReport, SnapshotInfo, StartInput, WatchTarget } from "../../domain/agent";
+import type { Agent, DeployInfo, DeviceReply, DeviceSession, ReplyOutcome, McpAnswer, McpName, OAuthMcpName, ImageRef, PostRef, AgentStatus, ComputerInfo, ConnectionsInfo, RemovedSession, FoundSession, SessionReport, SnapshotInfo, StartInput, WatchTarget } from "../../domain/agent";
 
 // Що має вміти Durable Object, щоб за ним працював порт Agent: він володіє єдиним контейнером і всіма сесіями в ньому.
 export type SessionObject = {
@@ -30,6 +30,9 @@ export type SessionObject = {
 	loginConnected(name: OAuthMcpName): Promise<boolean>;
 	info(): Promise<ComputerInfo>;
 	connections(detail: boolean): Promise<ConnectionsInfo>;
+	deviceSessions(): Promise<DeviceSession[]>;
+	deviceReply(id: string): Promise<DeviceReply | undefined>;
+	deviceResume(id: string, text: string, basedOn: number): Promise<ReplyOutcome>;
 	fetch(req: Request): Promise<Response>;
 };
 
@@ -73,5 +76,8 @@ export const durableAgent = (ns: { getByName(name: string): SessionObject }, ori
 		loginConnected: (name) => computer().loginConnected(name),
 		info: () => computer().info(),
 		connections: (detail) => computer().connections(detail),
+		deviceSessions: () => computer().deviceSessions(),
+		deviceReply: (id) => computer().deviceReply(id),
+		deviceResume: (id, text, basedOn) => computer().deviceResume(id, text, basedOn),
 	};
 };

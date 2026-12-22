@@ -131,6 +131,21 @@ export async function lastAssistant(oc: Opencode, sessionId: string): Promise<{ 
 	return { text: text.trim(), error: msg?.error?.message };
 }
 
+// Останнє повідомлення асистента з текстом (не лише виклики інструментів): серед кількох останніх бере найновіше з текстом.
+export async function lastReply(oc: Opencode, sessionId: string): Promise<{ id: string; text: string } | undefined> {
+	const res = await oc.fetch(`/api/session/${sessionId}/message?type=assistant&order=desc&limit=10`);
+	if (!res.ok) {
+		await res.body?.cancel();
+		return undefined;
+	}
+	const { data } = await res.json<{ data: { id?: string; content?: { type: string; text?: string }[] }[] }>();
+	for (const msg of data) {
+		const text = (msg.content ?? []).filter((p) => p.type === "text" && p.text).map((p) => p.text).join("\n\n").trim();
+		if (text) return { id: msg.id ?? "", text };
+	}
+	return undefined;
+}
+
 // Читає потік подій, поки він не закінчиться чи не спрацює signal. Для кожної події викликає onEvent; для службового рядка
 // (heartbeat) викликає onEvent(undefined), щоб читач міг вирішити, чи потік ще потрібен.
 export async function readEvents(oc: Opencode, signal: AbortSignal, onEvent: (event: OpencodeEvent | undefined) => Promise<void>): Promise<void> {
@@ -172,5 +187,6 @@ export const opencodeClient = (get: () => Opencode): OpencodeClient => ({
 	interrupt: (ocId) => interrupt(get(), ocId),
 	activeSessions: () => activeSessions(get()),
 	lastAssistant: (ocId) => lastAssistant(get(), ocId),
+	lastReply: (ocId) => lastReply(get(), ocId),
 	events: (signal, onEvent) => readEvents(get(), signal, onEvent),
 });

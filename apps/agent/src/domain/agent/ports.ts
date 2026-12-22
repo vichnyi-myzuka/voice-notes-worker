@@ -1,4 +1,4 @@
-import type { FormAnswers, Handoff, OutImage, LastShown, PostEdit, PendingForm, Job, LimitWait, OpencodeEvent, PostAnswers, PromptFile, SessionInfo, Tracked, TopicState, Watch } from "./records";
+import type { DeviceReplyRecord, FormAnswers, Handoff, OutImage, LastShown, PostEdit, PendingForm, Job, LimitWait, OpencodeEvent, PostAnswers, PromptFile, SessionInfo, Tracked, TopicState, Watch } from "./records";
 import type { McpName } from "./mcp";
 import type { DeployInfo, PostRef, WatchTarget } from "./types";
 
@@ -31,6 +31,9 @@ export interface SessionStore {
 	saveLimit(id: string, wait: LimitWait): Promise<void>;
 	dropLimit(id: string): Promise<unknown>;
 	limits(): Promise<[string, LimitWait][]>;
+	reply(id: string): Promise<DeviceReplyRecord | undefined>;
+	saveReply(id: string, reply: DeviceReplyRecord): Promise<void>;
+	dropReply(id: string): Promise<unknown>;
 }
 
 // Планувальник: коли воркер має прокинутись (alarm) і як лишити роботу у фоні після відповіді.
@@ -68,6 +71,8 @@ export interface OpencodeClient {
 	interrupt(ocId: string): Promise<void>;
 	activeSessions(): Promise<string[]>;
 	lastAssistant(ocId: string): Promise<{ text: string; error?: string }>;
+	// Останнє повідомлення асистента з текстом (не інструменти): його id і текст; undefined, якщо такого немає.
+	lastReply(ocId: string): Promise<{ id: string; text: string } | undefined>;
 	// Читає потік подій, поки він не закінчиться чи не спрацює signal; onEvent(undefined) — службовий рядок (heartbeat).
 	events(signal: AbortSignal, onEvent: (event: OpencodeEvent | undefined) => Promise<void>): Promise<void>;
 }

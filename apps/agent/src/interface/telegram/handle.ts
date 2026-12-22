@@ -1,5 +1,6 @@
 import { DOWNLOAD_MAX_BYTES, downloadTelegramFile, react, safeEqual, tg, tgSendMessage, type BotEnv, type Llm, type TgMessage, type TgUpdate } from "@voice-notes/core";
 import type { Agent, ImageRef } from "../../domain/agent";
+import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, VOICE_HINT, withDeadline } from "../../application/voice";
 import { planTask, type KnownRepo } from "../../application/task";
 import type { ChatEnv, ContainerEnv, GithubEnv } from "../../env";
 import { stamp, stopwatch } from "../../timing";
@@ -210,27 +211,11 @@ async function handleMessage(env: BotEnv, msg: TgMessage, inChannel: boolean, { 
 	sw.log({ flow: "new-session", kind, "lag-s": lag, session: id });
 }
 
-// Слова, які Whisper часто псує в диктовці задач («Opus» → «опис», «воркер» → «ворки»): іде йому як initial_prompt.
-const VOICE_HINT = "Opus, Sonnet, Haiku, Sure, Сільпо, Google Calendar, Cloudflare MCP, воркер, агент, бот, репозиторій, pull request, Cloudflare, Telegram.";
-
 // Голосове → текст через Whisper; текст як є. Порожній рядок — не розібрали.
 async function transcribe(env: BotEnv, llm: Llm, file: { file_id: string; mime_type?: string } | undefined, text: string | undefined): Promise<string> {
 	if (!file) return text ?? "";
 	const { data } = await downloadTelegramFile(env, file.file_id);
 	return withDeadline(llm.transcribe(data, file.mime_type ?? "audio/ogg", VOICE_HINT), TRANSCRIBE_DEADLINE_MS);
-}
-
-// Фонова робота живе в waitUntil, а Cloudflare обриває її за ~30 с після відповіді вебхуку без жодного catch: у чаті тиша.
-// Тому розпізнавання має власний дедлайн трохи нижче цього ліміту: за ним кидаємо помилку, і обробник встигає написати в чат.
-export const TRANSCRIBE_DEADLINE_MS = 22_000;
-export class TranscribeTimeout extends Error {}
-
-function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
-	let timer: ReturnType<typeof setTimeout>;
-	const deadline = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => reject(new TranscribeTimeout(`розпізнавання триває довше ${ms / 1000} с`)), ms);
-	});
-	return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
 }
 
 const TIMEOUT_TEXT = "⚠️ Розпізнавання голосу тривало задовго (ліміт ~30 с), запис не оброблено. Надішли коротший запис чи напиши текстом.";

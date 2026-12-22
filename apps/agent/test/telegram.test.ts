@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Llm } from "@voice-notes/core";
 import type { Env } from "../src/env";
 import { handleShortcut, handleTelegram, parseRepos } from "../src/interface/telegram";
-import { TRANSCRIBE_DEADLINE_MS } from "../src/interface/telegram/handle";
+import { TRANSCRIBE_DEADLINE_MS } from "../src/application/voice";
 import { describe as describeReport } from "../src/interface/telegram/commands";
 import { EPHEMERAL_MS } from "../src/infrastructure/chat";
 import { fakeAgent } from "./fake-agent";

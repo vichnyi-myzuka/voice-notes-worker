@@ -39,11 +39,15 @@ export interface ChatEnv {
 	TG_WEBHOOK_SECRET?: string;
 	TG_OWNER_ID?: string;
 	SHORTCUT_SECRET?: string; // секрет (заголовок x-secret) для POST /shortcut: запис з iPhone Shortcut → сесія агента
+	DEVICE_SECRET?: string; // секрет (заголовок x-secret) для /device/*: диктофон (ESP32) дивиться на сесії й відповідає голосом
 	CHAT_ID?: string; // канал, у який публікуєш задачі (бот адмін): працює так само, як канал бота нотаток
 	// JSON-масив [{repo: "owner/name", about: "як власник його називає"}]: з нього бот вибирає репозиторій за вільною фразою (не секрет, див. wrangler.toml)
 	AGENT_REPOS?: string;
 	AI: Ai;
 }
+
+// Диктофон: те, що потрібно /device/*
+export type DeviceEnv = Pick<ChatEnv, "DEVICE_SECRET">;
 
 // GitHub: токен для git у контейнері й API воркера, вебхук (/github): секрет підпису і токен для схвалення деплоїв з Telegram
 // (Actions: read/write, лише у воркері, у контейнер не йде)

@@ -1,4 +1,4 @@
-import type { Handoff, OutImage, McpAccess, McpName, DeployInfo, FormAnswers, LastShown, PostRef, Job, LimitProbe, LimitWait, Notices, OpencodeClient, PendingForm, PostBoard, PostChat, PostEdit, PostStore, Scheduler, SessionStore, Tracked, Watch } from "../src/domain/agent";
+import type { DeviceReplyRecord, Handoff, OutImage, McpAccess, McpName, DeployInfo, FormAnswers, LastShown, PostRef, Job, LimitProbe, LimitWait, Notices, OpencodeClient, PendingForm, PostBoard, PostChat, PostEdit, PostStore, Scheduler, SessionStore, Tracked, Watch } from "../src/domain/agent";
 
 // Фейки портів ядра агента: усе в пам'яті, без Durable Object, чату й мережі.
 export function fakeStore(): SessionStore {
@@ -7,6 +7,7 @@ export function fakeStore(): SessionStore {
 	const jobs = new Map<string, Job>();
 	const limits = new Map<string, LimitWait>();
 	const forms = new Map<string, PendingForm>();
+	const replies = new Map<string, DeviceReplyRecord>();
 	return {
 		session: async (id) => sessions.get(id),
 		saveSession: async (id, t) => void sessions.set(id, t),
@@ -32,6 +33,9 @@ export function fakeStore(): SessionStore {
 		saveLimit: async (id, w) => void limits.set(id, w),
 		dropLimit: async (id) => limits.delete(id),
 		limits: async () => [...limits],
+		reply: async (id) => replies.get(id),
+		saveReply: async (id, r) => void replies.set(id, r),
+		dropReply: async (id) => replies.delete(id),
 	};
 }
 
@@ -64,7 +68,7 @@ export function fakeNotices(enabled = true) {
 export const fakeProbe = (configured: boolean, state: { blocked: boolean; resetAt?: number } | undefined): LimitProbe => ({ configured, read: async () => state });
 
 // Клієнт OpenCode, що записує виклики; сесії, активні й подані події задаються в тесті.
-export function fakeOpencode(init: { active?: string[]; info?: Record<string, import("../src/domain/agent").SessionInfo>; assistant?: Record<string, { text: string; error?: string }>; events?: (import("../src/domain/agent").OpencodeEvent | undefined)[] } = {}) {
+export function fakeOpencode(init: { active?: string[]; info?: Record<string, import("../src/domain/agent").SessionInfo>; assistant?: Record<string, { text: string; error?: string }>; replies?: Record<string, { id: string; text: string } | undefined>; events?: (import("../src/domain/agent").OpencodeEvent | undefined)[] } = {}) {
 	const calls = { replies: [] as { ocId: string; formId: string; answer: FormAnswers }[], cancels: [] as { ocId: string; formId: string; message?: string }[], interrupts: [] as string[], prompts: [] as { ocId: string; text: string }[] };
 	const client: OpencodeClient = {
 		prompt: async (ocId, text) => void calls.prompts.push({ ocId, text }),
@@ -74,6 +78,7 @@ export function fakeOpencode(init: { active?: string[]; info?: Record<string, im
 		interrupt: async (ocId) => void calls.interrupts.push(ocId),
 		activeSessions: async () => init.active ?? [],
 		lastAssistant: async (ocId) => init.assistant?.[ocId] ?? { text: "" },
+		lastReply: async (ocId) => init.replies?.[ocId],
 		events: async (_signal, onEvent) => {
 			for (const e of init.events ?? []) await onEvent(e);
 		},
