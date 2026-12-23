@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
-import { ClaudeAccount, type AuthStatus, type SessionEvent } from "./account";
+import { ClaudeAccount, type AuthStatus, type SessionEvent, type SessionState } from "./account";
 
-export type { AuthStatus, RefreshNote, SessionEvent } from "./account";
+export type { AuthStatus, RefreshNote, SessionEvent, SessionState } from "./account";
 
 // СПАЙК (docs/cloud-sessions.md): Durable Object хмарних сесій Claude, один екземпляр (`cloud`) на воркер.
 // 1. Журнал подій маршруту: запит `fire` і хук `Stop` приходять у різні ізоляти, пам'ять ізолята їх не зводить (хвіст з MAX_EVENTS).
@@ -30,7 +30,7 @@ export interface CloudAccountApi {
 	logout(): Promise<void>;
 	createSession(input: NewSession): Promise<{ id?: string; raw: unknown }>;
 	send(sessionId: string, text: string): Promise<unknown>;
-	session(sessionId: string): Promise<unknown>;
+	session(sessionId: string): Promise<SessionState>;
 	events(sessionId: string): Promise<{ events: SessionEvent[]; hasMore?: boolean }>;
 }
 
@@ -97,7 +97,7 @@ export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & 
 		logout: () => stub.logout(),
 		createSession: (input) => stub.createSession(input) as Promise<{ id?: string; raw: unknown }>,
 		send: (id, text) => stub.send(id, text) as Promise<unknown>,
-		session: (id) => stub.session(id) as Promise<unknown>,
+		session: (id) => stub.session(id),
 		events: (id) => stub.events(id),
 	};
 }

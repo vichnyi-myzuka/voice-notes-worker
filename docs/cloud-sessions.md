@@ -84,3 +84,12 @@ GET  /api/cloud/sessions/<id>                                         → ста
 ```
 
 Access-токен оновлюється сам, коли до кінця строку лишається менше 5 хвилин (одне оновлення на раз). Запитуються лише scopes `user:profile user:inference user:sessions:claude_code`.
+
+## Результат: вхід і сесії з DO (перевірено на проді)
+
+- **Вхід:** scopes `user:inference user:profile user:sessions:claude_code` видано, організація прийшла у відповіді обміну. Access-токен живе 8 годин.
+- **Оновлення:** refresh-токен **ротується** (новий на кожне оновлення), але строк **не продовжується**: `refresh_token_expires_in` щоразу рахується до тієї самої межі (~28,7 дня від входу). Отже, вхід треба повторювати приблизно раз на місяць; DO знає межу (`refreshExpiresAt` у `/api/cloud/auth`), тож нагадування можна слати заздалегідь. Спільний вхід із локальним CLI зламав би один із двох після першого ж оновлення.
+- **Сесія з DO:** створення, відповідь («ок»), дописування («два») і читання історії працюють. Гілку з `outcomes` сервер бере як префікс і додає суфікс (`agent/cloud-spike-5` → `agent/cloud-spike-5-3d53ls`).
+- **Стан** (`GET /v1/code/sessions/<id>`) лежить у `response_shape`: `status_bucket` (working, completed), `worker_status` (idle…), `status_line` (підсумок ходу від Anthropic), `requires_action_details_list`, `session_url`. Там же `config.append_system_prompt`: системні вказівки Anthropic для сесії (зокрема, `gh pr`/`gh issue` і GraphQL заборонені, лише `gh api` REST).
+- У відповіді створення є `session_context.environment_variables`, `mcp_config`, `allowed_tools`: схоже, їх можна задавати при створенні (не перевірено).
+- Сесія сама виконала `/autocompact auto all` після першого ходу (видно в історії): так налаштовано акаунт або застосунок, не воркер.

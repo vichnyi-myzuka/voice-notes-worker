@@ -179,10 +179,13 @@ export class ClaudeAccount {
 		});
 	}
 
-	// Стан сесії (worker_status, status_line…) як є
-	async session(sessionId: string): Promise<unknown> {
+	// Стан сесії: відповідь лежить у `response_shape`; лишаємо те, що читає людина (без config, де системний промпт сесії)
+	async session(sessionId: string): Promise<SessionState> {
 		const t = await this.tokens();
-		return this.#json("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}`, t, { platform: "claude_code_sdk" });
+		const raw = await this.#json<{ response_shape?: Record<string, unknown> }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}`, t, { platform: "claude_code_sdk" });
+		const s = raw.response_shape ?? {};
+		const pick = (k: string) => (typeof s[k] === "string" ? (s[k] as string) : undefined);
+		return { id: pick("id"), title: pick("title"), status: pick("status"), bucket: pick("status_bucket"), worker: pick("worker_status"), line: pick("status_line"), connection: pick("connection_status"), lastEventAt: pick("last_event_at"), url: pick("session_url"), requiresAction: Array.isArray(s.requires_action_details_list) ? s.requires_action_details_list : [] };
 	}
 
 	// Історія сесії, стиснута до того, що читає людина: репліки, статуси й результати ходів
@@ -205,6 +208,8 @@ export class ApiError extends Error {
 
 type RawEvent = { type?: string; subtype?: string; message?: { content?: unknown }; result?: unknown; status?: unknown; is_error?: unknown };
 export type SessionEvent = { type: string; text?: string; status?: string; error?: boolean };
+// bucket: working / completed…; worker: idle…; line — однорядковий підсумок від Anthropic; requiresAction — сесія чогось чекає від людини
+export type SessionState = { id?: string; title?: string; status?: string; bucket?: string; worker?: string; line?: string; connection?: string; lastEventAt?: string; url?: string; requiresAction: unknown[] };
 
 // Подія сесії → коротко. Службові (env_manager_log, autocompact_state, rate_limit_event…) відкидаються.
 export function summarize(e: RawEvent): SessionEvent | undefined {

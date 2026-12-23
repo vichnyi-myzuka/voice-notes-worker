@@ -121,6 +121,14 @@ describe("сесії через HTTP API", () => {
 		await expect(account.send("session_1", "ще")).rejects.toThrow(/404/);
 	});
 
+	it("session розгортає response_shape і не віддає config із системним промптом", async () => {
+		const { account } = await loggedIn();
+		stubFetch(() => Response.json({ response_shape: { id: "session_1", status_bucket: "completed", worker_status: "idle", status_line: "відповіла «два»", config: { append_system_prompt: "секретний промпт" }, requires_action_details_list: [] } }));
+		const state = await account.session("session_1");
+		expect(state).toMatchObject({ id: "session_1", bucket: "completed", worker: "idle", line: "відповіла «два»", requiresAction: [] });
+		expect(JSON.stringify(state)).not.toContain("промпт");
+	});
+
 	it("summarize лишає репліки, статуси й результати", () => {
 		expect(summarize({ type: "assistant", message: { content: [{ type: "text", text: "ок" }, { type: "tool_use" }] } })).toEqual({ type: "assistant", text: "ок [tool_use]" });
 		expect(summarize({ type: "result", subtype: "success", result: "два" })).toEqual({ type: "result", text: "два", error: false });
