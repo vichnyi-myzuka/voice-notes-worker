@@ -35,7 +35,7 @@ export default {
 		if (url.pathname.startsWith(MANAGED_PATH)) return handleManagedWebhook(req, env, (w) => ctx.waitUntil(w));
 		// Агенти переїжджають у хмарні сесії Claude (docs/cloud-sessions.md): Shortcut і диктофон працюють із ними, а не з контейнером
 		if (url.pathname === SHORTCUT_PATH) return handleShortcut(req, env, { llm: workersLlm(env), repos: parseRepos(env.AGENT_REPOS), cloud: cloudSessions(env.CLOUD_LOG) });
-		if (url.pathname.startsWith(CLOUD_MCP_PATH)) return handleCloudMcp(req, env); // MCP Sure для плагіна agent у хмарних сесіях
+		if (url.pathname.startsWith(CLOUD_MCP_PATH)) return handleCloudMcp(req, env); // MCP Sure для плагіна sure у хмарних сесіях
 		if (url.pathname === CLOUD_HOOK_PATH || url.pathname.startsWith(CLOUD_API_PATH)) {
 			const cloud = cloudLog(env.CLOUD_LOG); // один DO: і журнал маршруту, і вхід у claude.ai
 			return handleCloud(req, env, cloud, cloud);

@@ -20,7 +20,8 @@ packages/core/        спільне ядро, імпортується як `@v
 packages/oauth/       `@voice-notes/oauth`: вхід OAuth 2.0 (code + PKCE, статичний чи динамічний клієнт, оновлення токена) з токенами в Durable Object; використовує агент (Сільпо, Google Calendar)
 packages/telegram-format/  `@voice-notes/telegram-format`: Markdown → HTML Telegram (chatHtml), таблиці → картки, згорнута цитата; чиста логіка без мережі
 apps/agent/            воркер агента (прототип): сесії OpenCode у контейнерах Cloudflare, див. [docs/agent.md](docs/agent.md)
-plugins/agent/         плагін Claude Code для хмарних сесій агента (інструкції, скіли, хуки, MCP Sure); маркетплейс — `.claude-plugin/`, див. [docs/cloud-sessions.md](docs/cloud-sessions.md)
+plugins/agent/         плагін Claude Code для хмарних сесій агента (інструкції, скіли, хуки); маркетплейс — `.claude-plugin/`, див. [docs/cloud-sessions.md](docs/cloud-sessions.md)
+plugins/sure/          плагін із фінансами власника (MCP Sure через воркер, скіл finance), вмикається за потреби
 apps/docs/             приватний сайт документації: схеми архітектури, модулі, ADR (шаблон report-site, дані генеруються з репозиторію), див. [docs/docs-site.md](docs/docs-site.md)
 apps/notes/            воркер нотаток (цей бот); команди wrangler запускай із цієї теки
 apps/notes/wrangler.toml  bindings: R2, Queue producer/consumer, DLQ, AI; vars TIMEZONE

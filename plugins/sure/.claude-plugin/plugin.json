@@ -1,0 +1,9 @@
+{
+  "name": "sure",
+  "version": "0.1.0",
+  "description": "Фінанси власника (Sure) у хмарних сесіях Claude Code: MCP через воркер агента і скіл finance. Вмикай, лише коли потрібно: діє на всі нові сесії й може змінювати дані",
+  "author": {
+    "name": "vichnyi-myzuka"
+  },
+  "homepage": "https://github.com/vichnyi-myzuka/voice-notes-worker/blob/main/docs/cloud-sessions.md"
+}

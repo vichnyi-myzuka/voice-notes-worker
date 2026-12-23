@@ -1,7 +1,7 @@
 import { safeEqual } from "@voice-notes/core";
 import type { CloudEnv, McpEnv } from "../../env";
 
-// MCP Sure для хмарних сесій Claude: плагін `agent` (plugins/agent/.mcp.json) підключає `${AGENT_URL}/device/cloud/mcp/sure`,
+// MCP Sure для хмарних сесій Claude: плагін `sure` (plugins/sure/.mcp.json) підключає `${AGENT_URL}/device/cloud/mcp/sure`,
 // а воркер пересилає запит на SURE_MCP_URL зі своїми секретами (Bearer і Service Token Cloudflare Access). Сесія секретів не бачить:
 // її запит підписує x-secret проксі Anthropic (network secret середовища, той самий CLOUD_HOOK_SECRET, що й для хука Stop).
 // Шлях під /device/*, тож повз Access (ADR 0003). Тіло й відповідь (JSON чи SSE) ідуть потоком як є.

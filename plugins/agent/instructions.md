@@ -28,7 +28,7 @@ Trivial tasks (a typo, a one-line fix, a direct command, an answer to a question
 
 ## The owner's data (MCP)
 
-- `sure` (personal finance; tools like `get_transactions`, `get_accounts`) comes from this plugin through the owner's worker. Use it only when the task needs the owner's financial data. It can change data (transactions, categories, budgets, rules, imports): change data only when the task explicitly asks for it.
+- `sure` (personal finance) is a separate plugin the owner enables only when needed. If its tools are present, use them only when the task needs financial data, and load the `sure:finance` skill first. If the task needs them and they are missing, ask the owner to enable the `sure` plugin and start a new session; do not look for another way to the data.
 - Silpo purchases, Google Calendar and the Cloudflare account (read-only) are claude.ai connectors when the owner enabled them. Cloudflare: never try to change anything in the account.
 - This data is private: never put it into commits, pull requests, issues or anything public. In the final message give only what the task needs.
 
