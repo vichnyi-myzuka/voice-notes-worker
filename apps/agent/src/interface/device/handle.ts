@@ -1,5 +1,5 @@
 import { safeEqual, type Llm } from "@voice-notes/core";
-import type { Device } from "../../domain/agent";
+import type { Device, Sessions } from "../../domain/agent";
 import { REPLY_MAX, TITLE_MAX, display } from "../../application/device";
 import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, VOICE_HINT, withDeadline } from "../../application/voice";
 import type { DeviceEnv } from "../../env";
@@ -11,14 +11,18 @@ import type { DeviceEnv } from "../../env";
 //   GET  /device/sessions                          → перший рядок кількість, далі `id<TAB>стан<TAB>назва`
 //   GET  /device/sessions/<id>[?since=<rev>]       → `rev<TAB>стан`, далі текст останньої відповіді агента (без тіла, якщо since = rev)
 //   POST /device/sessions/<id>/reply?based_on=<rev> → multipart з полем audio: 200 ok | 409 stale | 422 порожньо | 404
+//   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 404 невідома чи вже видалена
 export const DEVICE_PATH = "/device";
+
+// Диктофону доступне й видалення сесії: те саме Sessions.remove, що в /delete, веб-інтерфейсі й кнопках.
+type DeviceAgent = Device & Pick<Sessions, "remove">;
 
 const ID = /^[a-z0-9-]{8,64}$/;
 const U32 = /^\d{1,10}$/;
 
 const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 
-export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm }: { agent: Device; llm: Llm }): Promise<Response> {
+export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm }: { agent: DeviceAgent; llm: Llm }): Promise<Response> {
 	if (!env.DEVICE_SECRET) return text("DEVICE_SECRET is not configured", 503);
 	if (!(await safeEqual(req.headers.get("x-secret") ?? "", env.DEVICE_SECRET))) return text("forbidden", 403);
 
@@ -32,8 +36,18 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm }:
 	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply)?$/);
 	if (!route || !ID.test(route[1])) return text("not found", 404);
 	const [, id, reply] = route;
-	if (!reply) return req.method === "GET" ? current(agent, id, url.searchParams.get("since")) : text("method not allowed", 405);
+	if (!reply) {
+		if (req.method === "DELETE") return drop(agent, id);
+		return req.method === "GET" ? current(agent, id, url.searchParams.get("since")) : text("method not allowed", 405);
+	}
 	return req.method === "POST" ? answer(req, agent, llm, id, url.searchParams.get("based_on")) : text("method not allowed", 405);
+}
+
+async function drop(agent: DeviceAgent, id: string): Promise<Response> {
+	// remove на невідомій сесії мовчки нічого не робить, тож 404 визначаємо наперед (і без пробудження контейнера).
+	if (!(await agent.deviceReply(id))) return text("unknown session", 404);
+	await agent.remove(id);
+	return text("ok");
 }
 
 async function current(agent: Device, id: string, since: string | null): Promise<Response> {
