@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"$CLOUD_HOOK_URL\" ] && curl -sS -m 20 -X POST -H 'content-type: application/json' --data-binary @- \"$CLOUD_HOOK_URL\" >/dev/null || true",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/cloud-stop.sh\"",
             "timeout": 30
           }
         ]
