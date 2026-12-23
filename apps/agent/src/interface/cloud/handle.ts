@@ -1,6 +1,6 @@
 import { safeEqual, verifyAccess } from "@voice-notes/core";
 import type { AccessEnv, CloudEnv } from "../../env";
-import type { CloudEvent, CloudLogStore } from "../../infrastructure/cloud";
+import type { CloudAccountApi, CloudEvent, CloudLogStore } from "../../infrastructure/cloud";
 
 // СПАЙК: хмарні сесії Claude (маршрути claude.ai, див. docs/cloud-sessions.md). Воркер запускає сесію через API-тригер маршруту,
 // а хук `Stop` у репозиторії (.claude/hooks/cloud-stop.sh) шле відповідь агента назад. Події лежать у Durable Object `CloudLog`.
@@ -30,7 +30,62 @@ async function record(log: CloudLogStore, event: CloudEvent): Promise<void> {
 	await log.add(event);
 }
 
-export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: CloudLogStore): Promise<Response> {
+// Вхід воркера в claude.ai і звичайні сесії через HTTP API (усе за Access). null — шлях не цей.
+//   GET  /api/cloud/login               → сторінка: посилання на вхід claude.ai і форма для коду
+//   POST /api/cloud/login  (code)       → обмін коду на токени, стан входу
+//   GET  /api/cloud/auth                → стан входу і журнал оновлень токена (без токенів)
+//   POST /api/cloud/auth/refresh        → примусове оновлення (перевірка ротації refresh-токена)
+//   POST /api/cloud/auth/logout         → забути вхід
+//   POST /api/cloud/sessions?text=&repo=&branch=&model=&env=  → нова сесія
+//   POST /api/cloud/sessions/<id>/send?text=                  → дописати
+//   GET  /api/cloud/sessions/<id>                             → стан і стиснута історія
+async function handleAccount(req: Request, url: URL, account: CloudAccountApi): Promise<Response | null> {
+	const path = url.pathname.slice(CLOUD_API_PATH.length);
+	const q = (k: string) => url.searchParams.get(k)?.trim() || undefined;
+	if (path === "login" && req.method === "GET") return loginPage(await account.loginUrl());
+	if (path === "login" && req.method === "POST") {
+		const form = await req.formData().catch(() => undefined);
+		const code = String(form?.get("code") ?? q("code") ?? "").trim();
+		if (!code) return json({ error: "code is required" }, 400);
+		return json(await account.finishLogin(code));
+	}
+	if (path === "auth" && req.method === "GET") return json(await account.authStatus());
+	if (path === "auth/refresh" && req.method === "POST") return json(await account.refreshNow());
+	if (path === "auth/logout" && req.method === "POST") return json((await account.logout(), { ok: true }));
+	if (path === "sessions" && req.method === "POST") {
+		const text = q("text");
+		const repo = q("repo");
+		if (!text || !repo) return json({ error: "text and repo are required" }, 400);
+		return json(await account.createSession({ text, repo, branch: q("branch"), model: q("model"), environmentId: q("env") }));
+	}
+	const m = /^sessions\/([\w-]+)(\/send)?$/.exec(path);
+	if (m?.[2] && req.method === "POST") {
+		const text = q("text");
+		if (!text) return json({ error: "text is required" }, 400);
+		return json({ ok: true, result: await account.send(m[1], text) });
+	}
+	if (m && !m[2] && req.method === "GET") {
+		const [session, history] = await Promise.all([account.session(m[1]), account.events(m[1])]);
+		return json({ session, ...history });
+	}
+	return null;
+}
+
+function loginPage(authorizeUrl: string): Response {
+	const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Вхід воркера в claude.ai</title>
+<body style="font-family:system-ui;max-width:40rem;margin:2rem auto;line-height:1.5">
+<h1>Вхід воркера в claude.ai (спайк)</h1>
+<ol><li><a href="${escapeAttr(authorizeUrl)}" target="_blank" rel="noopener">Увійти в claude.ai</a> і дозволити доступ.</li>
+<li>Скопіювати код зі сторінки platform.claude.com і вставити сюди.</li></ol>
+<form method="post"><input name="code" required autocomplete="off" style="width:100%;font:inherit;padding:.4rem"><p><button>Завершити вхід</button></p></form>
+<p>Кожне відкриття цієї сторінки починає новий вхід: код від попереднього вже не підійде.</p>`;
+	return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+}
+
+const escapeAttr = (s: string) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+
+export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: CloudLogStore, account?: CloudAccountApi): Promise<Response> {
 	const url = new URL(req.url);
 
 	if (url.pathname === CLOUD_HOOK_PATH) {
@@ -72,6 +127,11 @@ export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: 
 	}
 
 	if (url.pathname === `${CLOUD_API_PATH}events` && req.method === "GET") return json({ events: await log.list() });
+
+	if (account && url.pathname.startsWith(`${CLOUD_API_PATH}`)) {
+		const res = await handleAccount(req, url, account).catch((err: unknown) => json({ error: err instanceof Error ? err.message : String(err) }, 502));
+		if (res) return res;
+	}
 
 	if (url.pathname === `${CLOUD_API_PATH}fire` && req.method === "GET") {
 		if (!env.CLAUDE_ROUTINE_URL || !env.CLAUDE_ROUTINE_TOKEN) return json({ error: "CLAUDE_ROUTINE_URL / CLAUDE_ROUTINE_TOKEN are not configured" }, 503);

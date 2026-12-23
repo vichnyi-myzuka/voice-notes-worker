@@ -1,0 +1,217 @@
+// СПАЙК (docs/cloud-sessions.md, «Звичайні сесії через HTTP API»): власний вхід воркера в claude.ai і виклики недокументованого
+// API хмарних сесій, яким користується CLI `claude`. Формати записано з трафіку й коду CLI 2.1.318: можуть змінитися без попередження.
+// Токени живуть лише в сховищі Durable Object і назовні (у відповіді API воркера) не віддаються.
+
+// Константи CLI (`claude`): клієнт OAuth, сторінка входу claude.ai, обмін і оновлення токена, сторінка з кодом для ручного вставлення
+export const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+export const AUTHORIZE_URL = "https://claude.com/cai/oauth/authorize";
+export const TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
+export const MANUAL_REDIRECT_URL = "https://platform.claude.com/oauth/code/callback";
+export const API = "https://api.anthropic.com";
+// Мінімум для сесій: профіль (організація), сесії Claude Code і inference (без нього сесію, можливо, не створити)
+export const SCOPES = "user:profile user:inference user:sessions:claude_code";
+const REFRESH_BEFORE_MS = 5 * 60_000;
+const MAX_REFRESH_LOG = 20;
+
+export type Storage = { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>; delete(key: string): Promise<boolean> };
+
+type Tokens = { access: string; refresh: string; expiresAt: number; refreshExpiresAt?: number; scope: string; orgUuid?: string; obtainedAt: number };
+type Pending = { verifier: string; state: string; at: number };
+// Що показало кожне оновлення: чи прийшов новий refresh-токен і на скільки продовжено строки (без самих токенів)
+export type RefreshNote = { at: number; ok: boolean; rotated?: boolean; expiresIn?: number; refreshExpiresIn?: number; status?: number; error?: string };
+export type AuthStatus = { loggedIn: boolean; scope?: string; orgUuid?: string; obtainedAt?: number; expiresAt?: number; refreshExpiresAt?: number; refreshes: RefreshNote[] };
+
+type TokenResponse = { access_token: string; refresh_token?: string; expires_in: number; refresh_token_expires_in?: number; scope?: string; organization?: { uuid?: string } };
+
+const b64url = (bytes: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+const randomB64 = (n: number) => b64url(crypto.getRandomValues(new Uint8Array(n)));
+
+export class ClaudeAccount {
+	#refreshing: Promise<Tokens> | undefined;
+
+	constructor(
+		private readonly storage: Storage,
+		private readonly now: () => number = Date.now,
+	) {}
+
+	// Крок 1 входу: PKCE і адреса сторінки claude.ai. Після входу platform.claude.com показує код (`<code>#<state>`), його вставляють у finishLogin.
+	async startLogin(): Promise<string> {
+		const verifier = randomB64(32);
+		const state = randomB64(32);
+		const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+		await this.storage.put("pending", { verifier, state, at: this.now() } satisfies Pending);
+		const url = new URL(AUTHORIZE_URL);
+		for (const [k, v] of Object.entries({ code: "true", client_id: CLIENT_ID, response_type: "code", redirect_uri: MANUAL_REDIRECT_URL, scope: SCOPES, code_challenge: challenge, code_challenge_method: "S256", state })) url.searchParams.append(k, v);
+		return url.toString();
+	}
+
+	// Крок 2: обмін коду на токени. Повертає стан входу (без токенів).
+	async finishLogin(pasted: string): Promise<AuthStatus> {
+		const pending = await this.storage.get<Pending>("pending");
+		if (!pending) throw new Error("немає незавершеного входу: спершу відкрий /api/cloud/login");
+		const [code, state] = pasted.trim().split("#");
+		if (state && state !== pending.state) throw new Error("state не збігається: почни вхід заново");
+		const res = await fetch(TOKEN_URL, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ grant_type: "authorization_code", code, redirect_uri: MANUAL_REDIRECT_URL, client_id: CLIENT_ID, code_verifier: pending.verifier, state: pending.state }),
+		});
+		if (!res.ok) throw new Error(`обмін коду не вдався: ${res.status} ${(await res.text()).slice(0, 300)}`);
+		const body = await res.json<TokenResponse>();
+		if (!body.refresh_token) throw new Error("у відповіді немає refresh_token");
+		const at = this.now();
+		await this.storage.put("tokens", { access: body.access_token, refresh: body.refresh_token, expiresAt: at + body.expires_in * 1000, refreshExpiresAt: body.refresh_token_expires_in ? at + body.refresh_token_expires_in * 1000 : undefined, scope: body.scope ?? SCOPES, orgUuid: body.organization?.uuid, obtainedAt: at } satisfies Tokens);
+		await this.storage.delete("pending");
+		await this.storage.put("refreshes", []);
+		return this.status();
+	}
+
+	async status(): Promise<AuthStatus> {
+		const t = await this.storage.get<Tokens>("tokens");
+		const refreshes = (await this.storage.get<RefreshNote[]>("refreshes")) ?? [];
+		if (!t) return { loggedIn: false, refreshes };
+		return { loggedIn: true, scope: t.scope, orgUuid: t.orgUuid, obtainedAt: t.obtainedAt, expiresAt: t.expiresAt, refreshExpiresAt: t.refreshExpiresAt, refreshes };
+	}
+
+	async logout(): Promise<void> {
+		await this.storage.delete("tokens");
+		await this.storage.delete("pending");
+	}
+
+	// Чинний access-токен: оновлює його, коли до кінця строку лишилось менше REFRESH_BEFORE_MS (або force). Одне оновлення на раз:
+	// якщо refresh-токен ротується, два паралельні оновлення зі старим зламали б вхід.
+	async tokens(force = false): Promise<Tokens> {
+		const t = await this.storage.get<Tokens>("tokens");
+		if (!t) throw new Error("воркер не увійшов у claude.ai: відкрий /api/cloud/login");
+		if (!force && t.expiresAt - this.now() > REFRESH_BEFORE_MS) return t;
+		this.#refreshing ??= this.#refresh(t).finally(() => (this.#refreshing = undefined));
+		return this.#refreshing;
+	}
+
+	async #refresh(t: Tokens): Promise<Tokens> {
+		const at = this.now();
+		const res = await fetch(TOKEN_URL, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ grant_type: "refresh_token", refresh_token: t.refresh, client_id: CLIENT_ID, scope: t.scope }) });
+		if (!res.ok) {
+			await this.#note({ at, ok: false, status: res.status, error: (await res.text()).slice(0, 300) });
+			throw new Error(`оновлення токена не вдалося: ${res.status}`);
+		}
+		const body = await res.json<TokenResponse>();
+		const next: Tokens = {
+			...t,
+			access: body.access_token,
+			refresh: body.refresh_token ?? t.refresh,
+			expiresAt: at + body.expires_in * 1000,
+			refreshExpiresAt: body.refresh_token_expires_in ? at + body.refresh_token_expires_in * 1000 : t.refreshExpiresAt,
+			scope: body.scope ?? t.scope,
+		};
+		await this.storage.put("tokens", next);
+		await this.#note({ at, ok: true, rotated: !!body.refresh_token && body.refresh_token !== t.refresh, expiresIn: body.expires_in, refreshExpiresIn: body.refresh_token_expires_in });
+		return next;
+	}
+
+	async #note(n: RefreshNote): Promise<void> {
+		const list = (await this.storage.get<RefreshNote[]>("refreshes")) ?? [];
+		await this.storage.put("refreshes", [...list, n].slice(-MAX_REFRESH_LOG));
+	}
+
+	async #orgUuid(t: Tokens): Promise<string> {
+		if (t.orgUuid) return t.orgUuid;
+		const profile = await this.#json<{ organization?: { uuid?: string } }>("GET", "/api/oauth/profile", t, { beta: "oauth-2025-04-20" });
+		const uuid = profile.organization?.uuid;
+		if (!uuid) throw new Error("профіль не містить organization.uuid");
+		await this.storage.put("tokens", { ...t, orgUuid: uuid });
+		return uuid;
+	}
+
+	async #json<T>(method: string, path: string, t: Tokens, opts: { org?: string; beta?: string; platform?: string; body?: unknown } = {}): Promise<T> {
+		const res = await fetch(`${API}${path}`, {
+			method,
+			headers: {
+				authorization: `Bearer ${t.access}`,
+				"anthropic-version": "2023-06-01",
+				"anthropic-client-platform": opts.platform ?? "claude_code_cli",
+				"content-type": "application/json",
+				...(opts.org && { "x-organization-uuid": opts.org }),
+				...(opts.beta && { "anthropic-beta": opts.beta }),
+			},
+			body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+		});
+		const text = await res.text();
+		if (!res.ok) throw new ApiError(res.status, `${method} ${path}: ${res.status} ${text.slice(0, 500)}`);
+		return (text ? JSON.parse(text) : {}) as T;
+	}
+
+	// Нова хмарна сесія (як `claude --cloud "…"`): репозиторій GitHub, гілка для результату і середовище (за замовчуванням перше хмарне)
+	async createSession(input: { text: string; repo: string; branch?: string; model?: string; environmentId?: string }): Promise<{ id?: string; raw: unknown }> {
+		const t = await this.tokens();
+		const org = await this.#orgUuid(t);
+		const environmentId = input.environmentId ?? (await this.#defaultEnvironment(t, org));
+		const raw = await this.#json<Record<string, unknown>>("POST", "/v1/sessions", t, {
+			org,
+			beta: "ccr-byoc-2025-07-29",
+			body: {
+				title: input.text.slice(0, 60),
+				events: [{ type: "event", data: { uuid: crypto.randomUUID(), session_id: "", type: "user", parent_tool_use_id: null, message: { role: "user", content: input.text } } }],
+				session_context: {
+					sources: [{ type: "git_repository", url: `https://github.com/${input.repo}`, revision: "main" }],
+					outcomes: [{ type: "git_repository", git_info: { type: "github", repo: input.repo, branches: [input.branch ?? `claude/${crypto.randomUUID().slice(0, 8)}`] } }],
+					model: input.model ?? "claude-opus-5-5",
+				},
+				environment_id: environmentId,
+			},
+		});
+		return { id: typeof raw.id === "string" ? raw.id : undefined, raw };
+	}
+
+	async #defaultEnvironment(t: Tokens, org: string): Promise<string> {
+		const list = await this.#json<{ environments?: { kind?: string; state?: string; environment_id?: string }[] }>("GET", "/v1/environment_providers?limit=100", t, { org });
+		const env = list.environments?.find((e) => e.kind === "anthropic_cloud" && e.state === "active");
+		if (!env?.environment_id) throw new Error("немає активного хмарного середовища (environment_providers)");
+		return env.environment_id;
+	}
+
+	// Дописати в наявну сесію (як `claude -p "…" --cloud <id>`)
+	async send(sessionId: string, text: string): Promise<unknown> {
+		const t = await this.tokens();
+		return this.#json("POST", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events`, t, {
+			platform: "claude_code_sdk",
+			body: { events: [{ payload: { uuid: crypto.randomUUID(), session_id: sessionId, type: "user", parent_tool_use_id: null, message: { role: "user", content: text } } }] },
+		});
+	}
+
+	// Стан сесії (worker_status, status_line…) як є
+	async session(sessionId: string): Promise<unknown> {
+		const t = await this.tokens();
+		return this.#json("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}`, t, { platform: "claude_code_sdk" });
+	}
+
+	// Історія сесії, стиснута до того, що читає людина: репліки, статуси й результати ходів
+	async events(sessionId: string): Promise<{ events: SessionEvent[]; hasMore?: boolean }> {
+		const t = await this.tokens();
+		const org = await this.#orgUuid(t);
+		const raw = await this.#json<{ data?: RawEvent[]; has_more?: boolean }>("GET", `/v1/sessions/${encodeURIComponent(sessionId)}/events`, t, { org, beta: "ccr-byoc-2025-07-29" });
+		return { events: (raw.data ?? []).map(summarize).filter((e): e is SessionEvent => !!e), hasMore: raw.has_more };
+	}
+}
+
+export class ApiError extends Error {
+	constructor(
+		readonly status: number,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
+type RawEvent = { type?: string; subtype?: string; message?: { content?: unknown }; result?: unknown; status?: unknown; is_error?: unknown };
+export type SessionEvent = { type: string; text?: string; status?: string; error?: boolean };
+
+// Подія сесії → коротко. Службові (env_manager_log, autocompact_state, rate_limit_event…) відкидаються.
+export function summarize(e: RawEvent): SessionEvent | undefined {
+	const content = e.message?.content;
+	const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((b: { type?: string; text?: string }) => (b?.type === "text" ? b.text : b?.type ? `[${b.type}]` : "")).filter(Boolean).join(" ") : undefined;
+	if (e.type === "user" || e.type === "assistant") return { type: e.type, text };
+	if (e.type === "result") return { type: "result", text: typeof e.result === "string" ? e.result : undefined, error: e.is_error === true || e.subtype !== "success" };
+	if (e.type === "system" && e.subtype === "status") return { type: "status", status: String(e.status) };
+	return undefined;
+}

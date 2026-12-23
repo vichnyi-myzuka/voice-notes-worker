@@ -67,3 +67,20 @@ GET  /v1/sessions/<id>/events                 → уся історія: user, a
 - Після кожного ходу в подіях є `result` з текстом відповіді: читаючи події, можна обійтися без хука `Stop` і без маршрутів (і їхнього ліміту 30 запусків на годину). Ціна — опитування.
 - **Токен.** Довгий `setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`) на всіх цих адресах отримує 401 `oauth_scope_insufficient`. Потрібен токен повного входу (`claude auth login`): scopes `user:inference`, `user:profile`, `user:sessions:claude_code` та інші. Access-токен живе кілька годин, refresh-токен ~30 днів (у перевіреного лишалось 17); оновлення (з коду CLI) — `POST https://platform.claude.com/v1/oauth/token`, JSON `{grant_type: "refresh_token", refresh_token, client_id: "9d1c250a-e61b-44d9-88ed-5944d1962f5e", scope: "<scopes через пробіл>"}` → `{access_token, refresh_token?, expires_in, refresh_token_expires_in?, scope}`. CLI бере новий `refresh_token`, якщо він прийшов (інакше лишає старий), і рахує його строк з `refresh_token_expires_in`: схоже, строк ковзний, але це не перевірено. Якщо оновлення ротує refresh-токен, спільний з локальним CLI вхід зламав би один із двох, тож воркеру потрібен власний вхід (OAuth PKCE з тим самим `client_id`, код вставляється вручну через `https://platform.claude.com/oauth/code/callback`).
 - Перевірено (сесія створена з CLI, дописування і читання — і з CLI, і `curl`): створення, дописування («ок», потім «два»), читання стану й подій.
+
+## Спайк: власний вхід воркера і сесії з DO
+
+Той самий DO `CloudLog` (`src/infrastructure/cloud`, `account.ts`) тримає вхід воркера в claude.ai, окремий від локального CLI власника (щоб ротація refresh-токена не ламала один із двох входів), і робить запити до API сесій. Токени лежать лише в сховищі DO (ключі `account:*`); відповіді воркера їх не містять. Усе за Access:
+
+```
+GET  /api/cloud/login                → сторінка: посилання на вхід claude.ai (PKCE, client_id CLI) і форма для коду з platform.claude.com
+POST /api/cloud/login  (code)        → обмін коду на токени; стан входу
+GET  /api/cloud/auth                 → стан: scope, організація, строки access- і refresh-токена, журнал оновлень (rotated, строки)
+POST /api/cloud/auth/refresh         → примусове оновлення (перевірка, чи ротується refresh-токен і чи продовжується строк)
+POST /api/cloud/auth/logout          → забути вхід
+POST /api/cloud/sessions?text=&repo=owner/name[&branch=&model=&env=]  → нова сесія (середовище — перше активне хмарне)
+POST /api/cloud/sessions/<id>/send?text=                              → дописати
+GET  /api/cloud/sessions/<id>                                         → стан сесії і стиснута історія (репліки, статуси, result)
+```
+
+Access-токен оновлюється сам, коли до кінця строку лишається менше 5 хвилин (одне оновлення на раз). Запитуються лише scopes `user:profile user:inference user:sessions:claude_code`.
