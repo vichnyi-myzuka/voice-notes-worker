@@ -1,5 +1,6 @@
 // Розгортається через GitHub Actions після мержу в main зі схваленням (environment production-agent, див. README, «CI/CD»).
 import type { Env } from "./env";
+import { cloudLog } from "./infrastructure/cloud";
 import { durableAgent } from "./infrastructure/container";
 import { workersLlm } from "@voice-notes/core";
 import { handleFetch } from "./interface/http";
@@ -10,6 +11,7 @@ import { MANAGED_PATH, handleManagedBotCreated, handleManagedWebhook, sendNewBot
 import { SHORTCUT_PATH, TELEGRAM_PATH, handleShortcut, handleTelegram, parseRepos } from "./interface/telegram";
 
 export { AgentSession } from "./infrastructure/container";
+export { CloudLog } from "./infrastructure/cloud";
 export { FirmwareBuild, FirmwareBuilder } from "./infrastructure/firmware";
 export type { Env } from "./env";
 
@@ -21,7 +23,7 @@ export default {
 		if (url.pathname === TELEGRAM_PATH) return handleTelegram(req, env, { agent, llm: workersLlm(env), repos: parseRepos(env.AGENT_REPOS), defer: (w) => ctx.waitUntil(w), syncCommands: true, managed: { newBot: sendNewBotLink, created: (bot, managed, origin) => handleManagedBotCreated(bot, env, managed, origin), sync: (bot) => syncManagedUpdates(bot, env) } });
 		if (url.pathname.startsWith(MANAGED_PATH)) return handleManagedWebhook(req, env, (w) => ctx.waitUntil(w));
 		if (url.pathname === SHORTCUT_PATH) return handleShortcut(req, env, { agent, llm: workersLlm(env), repos: parseRepos(env.AGENT_REPOS), defer: (w) => ctx.waitUntil(w) });
-		if (url.pathname === CLOUD_HOOK_PATH || url.pathname.startsWith(CLOUD_API_PATH)) return handleCloud(req, env);
+		if (url.pathname === CLOUD_HOOK_PATH || url.pathname.startsWith(CLOUD_API_PATH)) return handleCloud(req, env, cloudLog(env.CLOUD_LOG));
 		if (url.pathname.startsWith(`${DEVICE_PATH}/`)) return handleDevice(req, env, { agent, llm: workersLlm(env) });
 		if (url.pathname === GITHUB_PATH) return handleGithub(req, env, { agent, defer: (w) => ctx.waitUntil(w) });
 		return handleFetch(req, env, agent);

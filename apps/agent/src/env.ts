@@ -1,3 +1,4 @@
+import type { CloudLog } from "./infrastructure/cloud";
 import type { AgentSession } from "./infrastructure/container";
 import type { FirmwareBuilder } from "./infrastructure/firmware";
 
@@ -104,4 +105,5 @@ export interface CloudEnv {
 
 export interface Env extends AccessEnv, ContainerEnv, ChatEnv, GithubEnv, PublishEnv, McpEnv, FirmwareEnv, CloudEnv {
 	AGENT_SESSION: DurableObjectNamespace<AgentSession>;
+	CLOUD_LOG: DurableObjectNamespace<CloudLog>; // спайк хмарних сесій: журнал запусків і хуків
 }

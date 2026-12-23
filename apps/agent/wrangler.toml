@@ -58,6 +58,15 @@ dockerfile = "./container/firmware/Dockerfile"
 name = "FIRMWARE_BUILDER"
 class_name = "FirmwareBuilder"
 
+# Спайк хмарних сесій Claude (src/infrastructure/cloud): журнал запусків маршруту і хуків Stop, без контейнера.
+[[durable_objects.bindings]]
+name = "CLOUD_LOG"
+class_name = "CloudLog"
+
+[exports.CloudLog]
+type = "durable-object"
+storage = "sqlite"
+
 [exports.AgentSession]
 type = "durable-object"
 storage = "sqlite"
