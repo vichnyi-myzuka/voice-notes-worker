@@ -14,6 +14,7 @@
   "dependencies": {
     "@voice-notes/core": "*",
     "@voice-notes/oauth": "*",
-    "@voice-notes/telegram-format": "*"
+    "@voice-notes/telegram-format": "*",
+    "jpeg-js": "^0.4.4"
   }
 }

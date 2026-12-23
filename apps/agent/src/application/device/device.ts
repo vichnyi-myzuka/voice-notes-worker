@@ -1,4 +1,6 @@
-import type { AgentStatus, Container, Device as DevicePort, DeviceReply, DeviceSession, OpencodeClient, ReplyOutcome, SessionStore, Tracked } from "../../domain/agent";
+import { extractImages } from "../progress";
+import { toMedia } from "./media";
+import type { AgentStatus, Container, Device as DevicePort, DeviceReply, DeviceReplyRecord, DeviceSession, OpencodeClient, ReplyOutcome, SessionStore, Tracked } from "../../domain/agent";
 
 export const DEVICE_SESSIONS_MAX = 20;
 
@@ -31,6 +33,11 @@ export class Device implements DevicePort {
 		return tracked && this.read(id, tracked);
 	}
 
+	// Тіло RMV1 лише для поточної відповіді: запис media зберігається в reply:<id> разом із rev, тож стара картинка не живе довше за свою відповідь.
+	async deviceMedia(id: string): Promise<Uint8Array | undefined> {
+		return (await this.deps.store.reply(id))?.media;
+	}
+
 	async deviceResume(id: string, text: string, basedOn: number): Promise<ReplyOutcome> {
 		const tracked = await this.deps.store.session(id);
 		if (!tracked) return "unknown";
@@ -47,7 +54,7 @@ export class Device implements DevicePort {
 	private async read(id: string, tracked: Tracked): Promise<DeviceReply> {
 		const { store, opencode, container } = this.deps;
 		const saved = await store.reply(id);
-		const known = (status: AgentStatus): DeviceReply => ({ rev: saved?.rev ?? 0, status, text: saved?.text ?? "" });
+		const known = (status: AgentStatus): DeviceReply => ({ rev: saved?.rev ?? 0, status, text: saved?.text ?? "", media: !!saved?.media });
 		if (!container.running) return known("stopped");
 		let active: string[];
 		let last: { id: string; text: string } | undefined;
@@ -61,9 +68,26 @@ export class Device implements DevicePort {
 		if (!last) return known(status);
 		// Після мережі читаємо запис ще раз: паралельний запит міг уже його оновити.
 		const current = await store.reply(id);
-		if (current && current.key === last.id && current.text === last.text) return { rev: current.rev, status, text: current.text };
+		if (current && current.key === last.id && current.text === last.text) return { rev: current.rev, status, text: current.text, media: !!current.media };
 		const rev = (current?.rev ?? 0) + 1;
-		await store.saveReply(id, { rev, key: last.id, text: last.text });
-		return { rev, status, text: last.text };
+		const picture = await this.picture(last.text, current);
+		await store.saveReply(id, { rev, key: last.id, text: last.text, ...picture });
+		return { rev, status, text: last.text, media: !!picture.media };
+	}
+
+	// Картинка для диктофона: перше `![підпис](/шлях.png)` у відповіді, файл з контейнера зводиться до RMV1. Той самий шлях, що вже
+	// оброблено в попередньому записі, не читаємо вдруге (текст відповіді росте, поки агент пише). Недоступний чи непідтримуваний файл — без media.
+	private async picture(text: string, previous: DeviceReplyRecord | undefined): Promise<{ media?: Uint8Array; source?: string }> {
+		const source = extractImages(text).images.find((image) => !/^https:/i.test(image.source))?.source;
+		if (!source) return {};
+		if (previous?.source === source && previous.media) return { media: previous.media, source };
+		try {
+			const bytes = await this.deps.container.readImage(source);
+			const media = bytes && (await toMedia(bytes));
+			return media ? { media, source } : {};
+		} catch (err) {
+			console.error(`device media ${source}:`, err);
+			return {};
+		}
 	}
 }

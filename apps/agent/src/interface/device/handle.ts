@@ -9,7 +9,8 @@ import type { DeviceEnv } from "../../env";
 // `x-secret` (DEVICE_SECRET, порівняння сталим часом). Усі відповіді — text/plain, поля через табуляцію, текст зведений до шрифту OLED.
 //
 //   GET  /device/sessions                          → перший рядок кількість, далі `id<TAB>стан<TAB>назва`
-//   GET  /device/sessions/<id>[?since=<rev>]       → `rev<TAB>стан`, далі текст останньої відповіді агента (без тіла, якщо since = rev)
+//   GET  /device/sessions/<id>[?since=<rev>]       → `rev<TAB>стан[<TAB>media]`, далі текст останньої відповіді агента (без тіла, якщо since = rev)
+//   GET  /device/sessions/<id>/media               → бінарне тіло RMV1 (картинка чи GIF 128x64 з відповіді) | 404
 //   POST /device/sessions/<id>/reply?based_on=<rev> → multipart з полем audio: 200 ok | 409 stale | 422 порожньо | 404
 //   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 404 невідома чи вже видалена
 export const DEVICE_PATH = "/device";
@@ -33,10 +34,11 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm }:
 		return text([String(sessions.length), ...sessions.map((s) => `${s.id}\t${s.status}\t${display(s.title, TITLE_MAX)}`)].join("\n"));
 	}
 
-	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply)?$/);
+	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply|\/media)?$/);
 	if (!route || !ID.test(route[1])) return text("not found", 404);
-	const [, id, reply] = route;
-	if (!reply) {
+	const [, id, sub] = route;
+	if (sub === "/media") return req.method === "GET" ? media(agent, id) : text("method not allowed", 405);
+	if (!sub) {
 		if (req.method === "DELETE") return drop(agent, id);
 		return req.method === "GET" ? current(agent, id, url.searchParams.get("since")) : text("method not allowed", 405);
 	}
@@ -50,10 +52,16 @@ async function drop(agent: DeviceAgent, id: string): Promise<Response> {
 	return text("ok");
 }
 
+async function media(agent: Device, id: string): Promise<Response> {
+	const body = await agent.deviceMedia(id);
+	if (!body) return text("no media", 404);
+	return new Response(body, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store", "content-length": String(body.byteLength) } });
+}
+
 async function current(agent: Device, id: string, since: string | null): Promise<Response> {
 	const reply = await agent.deviceReply(id);
 	if (!reply) return text("unknown session", 404);
-	const head = `${reply.rev}\t${reply.status}`;
+	const head = `${reply.rev}\t${reply.status}${reply.media ? "\tmedia" : ""}`;
 	const body = since !== null && U32.test(since) && Number(since) === reply.rev ? "" : display(reply.text, REPLY_MAX);
 	return text(body ? `${head}\n${body}` : head);
 }

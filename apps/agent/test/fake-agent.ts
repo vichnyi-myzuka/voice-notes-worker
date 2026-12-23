@@ -3,7 +3,7 @@ import type { Agent, DeployInfo, ImageRef, OAuthMcpName, PostRef, AgentStatus, S
 // Агент у пам'яті: те саме, що робить Durable Object з контейнером, але без контейнера й мережі.
 // Поведінка як у реальної реалізації: start ідемпотентний за id, abort повертає сесію у idle,
 // followUp будить сесію (working), а для невідомої сесії будь-яка дія — помилка. Веб-інтерфейс один на всі сесії.
-export type FakeSession = { reply?: { rev: number; text: string }; title?: string; input: StartInput; messages: string[]; images?: ImageRef[]; posted?: boolean; status: AgentStatus; outcome?: SessionReport["outcome"]; cost?: number };
+export type FakeSession = { reply?: { rev: number; text: string; media?: Uint8Array }; title?: string; input: StartInput; messages: string[]; images?: ImageRef[]; posted?: boolean; status: AgentStatus; outcome?: SessionReport["outcome"]; cost?: number };
 
 const CHAT = -1001; // чат, у якому «живе» пост сесії
 
@@ -33,7 +33,10 @@ export function fakeAgent(origin = "https://agent.example") {
 		},
 		async deviceReply(id) {
 			const s = sessions.get(id);
-			return s && { rev: s.reply?.rev ?? 0, status: s.status, text: s.reply?.text ?? "" };
+			return s && { rev: s.reply?.rev ?? 0, status: s.status, text: s.reply?.text ?? "", media: !!s.reply?.media };
+		},
+		async deviceMedia(id) {
+			return sessions.get(id)?.reply?.media;
 		},
 		async deviceResume(id, text, basedOn) {
 			const s = sessions.get(id);
