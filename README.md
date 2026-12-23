@@ -121,11 +121,11 @@ npx wrangler deploy
 
 Секрет можна лишити один: задай `SHORTCUT_SECRET` воркера агента тим самим значенням, що й `SECRET` воркера нотаток (воркери перевіряють його кожен у себе; різні значення теж можливі, але тоді потрібні дві дії з різними заголовками).
 
-Воркер агента розшифровує запис (Whisper) і створює сесію так само, як для голосового в Telegram (префікси «модель опус, …», «шур, …», вибір репозиторію, тема в приваті); пост із сесією приходить у твій приватний чат з ботом агента (`TG_OWNER_ID`).
+Воркер агента розшифровує запис (Whisper), вибирає репозиторій, гілку й назву (префікси «модель опус, …», «наш бот: …» працюють як раніше) і створює **хмарну сесію Claude** (docs/cloud-sessions.md). Відповідь — посилання на сесію текстом, тож у гілці «Агент» після **Get Contents of URL** додай **Open URLs** з **Contents of URL**: сесія відкриється в застосунку Claude. Задачу можна дати й текстом: `?text=…` у адресі замість аудіо.
 
 Налаштування: `cd apps/agent && npx wrangler secret put SHORTCUT_SECRET`, а в Cloudflare Access до політики Bypass додай шлях `shortcut` (див. `docs/agent-chat.md`).
 
-Диктофон (ESP32) ходить на `/device/*` воркера агента: `npx wrangler secret put DEVICE_SECRET` і шлях `device` у політиці Bypass (див. «Диктофон» у `docs/agent-chat.md`).
+Диктофон (ESP32) ходить на `/device/*` воркера агента і бачить хмарні сесії Claude: `npx wrangler secret put DEVICE_SECRET` і шлях `device` у політиці Bypass (див. «Диктофон» у `docs/agent-chat.md`).
 
 Проєкти, мітки й задачі шорткат не надсилає: воркер бере їх із Todoist сам. Будь-які інші поля форми ігноруються.
 
@@ -191,7 +191,7 @@ source .env && curl -X POST https://notes.example.com -H "x-secret: $SECRET" \
 
 - `check.yml`: на кожен PR і перед кожним деплоєм `npm run check` (oxlint, tsc, vitest). Секретів у цьому job немає: код з PR (зокрема від агента) виконується тут, тож Cloudflare-токен йому недоступний.
 - `deploy.yml`: після мержу в `main` спершу `check`, потім розгортаються лише змінені застосунки (`notes`, `sites`, `agent`; зміни в `packages/`, `package-lock.json` зачіпають усі). Вручну: Actions → deploy → Run workflow (`apps`: `all`, `notes`, `agent`, `sites`, `docs`). `apps/docs` розгортається після кожного мержу в `main` без перевірки змін (environment `production`).
-- `notes` і `sites` розгортаються самі (environment `production`), `agent` чекає твого схвалення (environment `production-agent`): деплой замінює контейнер, а зміна образу скидає знімки. `CLOUDFLARE_API_TOKEN` і `CLOUDFLARE_ACCOUNT_ID` лежать лише в секретах environments, не репозиторію.
+- `notes` і `sites` розгортаються в environment `production`, `agent` — у `production-agent`; схвалення не потрібне (з грудня 2026): мерж у `main` робиш лише ти, тож він і є рішенням про деплой. Деплой агента замінює контейнер, а зміна образу скидає знімки. `CLOUDFLARE_API_TOKEN` і `CLOUDFLARE_ACCOUNT_ID` лежать лише в секретах environments, не репозиторію.
 - Образи контейнерів (`agent` і збирач прошивки `firmware`) збираються не при кожному деплої: `apps/agent/scripts/images.sh` рахує хеш вмісту `container/` (для firmware `container/firmware/`), `deploy-app.yml` шукає в кеші Actions дайджест за цим хешем і збирає та пушить образ у реєстр Cloudflare лише коли його немає; потім `images.sh pin` створює `wrangler.ci.toml` із готовими образами, і `wrangler deploy -c wrangler.ci.toml` нічого не збирає. Звичайний `wrangler.toml` (із `dockerfile`) лишається для локального аварійного деплою. Деталі: `docs/agent.md`, розділ «Образи в CI».
 - `CODEOWNERS` позначає власником `.github/`, `wrangler.toml`, `apps/agent/container/` і `apps/agent/payload/`.
 
@@ -202,7 +202,7 @@ source .env && curl -X POST https://notes.example.com -H "x-secret: $SECRET" \
 ### Налаштування GitHub (робить власник)
 
 1. **Репозиторій публічний** (Settings → General → Danger Zone): тільки так на безкоштовному плані доступні rulesets і environment-схвалення.
-2. **Environments** (Settings → Environments): `production` (без обмежень) і `production-agent` (Required reviewers: ти). У кожному секрети `CLOUDFLARE_API_TOKEN` , `CLOUDFLARE_ACCOUNT_ID` і `BASE_DOMAIN` (твій базовий домен).
+2. **Environments** (Settings → Environments): `production` і `production-agent` (обидва без Required reviewers). У кожному секрети `CLOUDFLARE_API_TOKEN` , `CLOUDFLARE_ACCOUNT_ID` і `BASE_DOMAIN` (твій базовий домен).
 3. **Токен Cloudflare** (My Profile → API Tokens → Custom token) лише для одного акаунта: Account → Workers Scripts: Edit; Account → Cloudchamber (Containers): Edit; Zone → Workers Routes: Edit для `example.com`. Без DNS, Access і Billing. Якщо `wrangler deploy` скаже про нестачу права, додавай по одному.
 4. **Ruleset на `main`** (Settings → Rules → Rulesets): Require a pull request (0 схвалень: схвалити власний PR неможливо), Require status checks → `check`, Block force pushes, без bypass-списку (токен агента діє від твого імені, тож bypass для admin зняв би захист).
 5. **Токен агента**: fine-grained PAT на потрібні репозиторії: Contents, Pull requests: Read and write; без Workflows, Actions і Administration (`wrangler secret put GITHUB_TOKEN` в `apps/agent`).

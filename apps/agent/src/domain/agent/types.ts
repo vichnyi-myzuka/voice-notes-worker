@@ -162,5 +162,21 @@ export type Device = {
 	deviceResume(id: string, text: string, basedOn: number): Promise<ReplyOutcome>;
 };
 
+// Хмарні сесії Claude: агенти працюють у застосунку Claude (claude.ai/code), воркер лише створює сесії й читає їх для диктофона.
+// Реалізує infrastructure/cloud; id — id сесії Claude (`session_…`). Усе береться з самого Claude, воркер нічого не зберігає.
+export type CloudTask = { text: string; title?: string; repo?: string; branch?: string; model?: string };
+export type CloudSessionInfo = { id: string; title: string; status: AgentStatus };
+export type CloudSessions = {
+	create(task: CloudTask): Promise<{ id?: string; url?: string }>;
+	// Найновіші першими, без архівованих
+	list(limit: number): Promise<CloudSessionInfo[]>;
+	// undefined — сесії немає
+	info(id: string): Promise<CloudSessionInfo | undefined>;
+	// rev — номер події з відповіддю (росте з кожною новою відповіддю)
+	lastReply(id: string): Promise<{ rev: number; text: string } | undefined>;
+	send(id: string, text: string): Promise<void>;
+	archive(id: string): Promise<void>;
+};
+
 // Усе разом: те, що реалізує адаптер (infrastructure/container). Обробники беруть лише потрібну частину.
 export type Agent = Sessions & Computer & Deploys & McpLogin & Device;

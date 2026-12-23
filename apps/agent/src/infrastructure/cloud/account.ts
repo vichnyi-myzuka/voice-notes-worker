@@ -13,7 +13,8 @@ export const SCOPES = "user:profile user:inference user:sessions:claude_code";
 const REFRESH_BEFORE_MS = 5 * 60_000;
 const MAX_REFRESH_LOG = 20;
 
-export type NewSessionInput = { text: string; repo: string; branch?: string; model?: string; environmentId?: string; env?: Record<string, string>; mcpServers?: Record<string, unknown> };
+// repo необов'язковий: сесія без репозиторію (задачі з даними, питання). title — назва в застосунку Claude (інакше початок тексту).
+export type NewSessionInput = { text: string; repo?: string; title?: string; branch?: string; model?: string; environmentId?: string; env?: Record<string, string>; mcpServers?: Record<string, unknown> };
 
 export type Storage = { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>; delete(key: string): Promise<boolean> };
 
@@ -153,11 +154,11 @@ export class ClaudeAccount {
 			org,
 			beta: "ccr-byoc-2025-07-29",
 			body: {
-				title: input.text.slice(0, 60),
+				title: (input.title ?? input.text).slice(0, 80),
 				events: [{ type: "event", data: { uuid: crypto.randomUUID(), session_id: "", type: "user", parent_tool_use_id: null, message: { role: "user", content: input.text } } }],
 				session_context: {
-					sources: [{ type: "git_repository", url: `https://github.com/${input.repo}`, revision: "main" }],
-					outcomes: [{ type: "git_repository", git_info: { type: "github", repo: input.repo, branches: [input.branch ?? `claude/${crypto.randomUUID().slice(0, 8)}`] } }],
+					sources: input.repo ? [{ type: "git_repository", url: `https://github.com/${input.repo}`, revision: "main" }] : [],
+					outcomes: input.repo ? [{ type: "git_repository", git_info: { type: "github", repo: input.repo, branches: [input.branch ?? `claude/${crypto.randomUUID().slice(0, 8)}`] } }] : [],
 					model: input.model ?? "claude-opus-5-5",
 					...(input.env && { environment_variables: input.env }),
 					...(input.mcpServers && { mcp_config: { mcpServers: input.mcpServers } }),
@@ -188,9 +189,44 @@ export class ClaudeAccount {
 	async session(sessionId: string): Promise<SessionState> {
 		const t = await this.tokens();
 		const raw = await this.#json<{ response_shape?: Record<string, unknown> }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}`, t, { platform: "claude_code_sdk" });
-		const s = raw.response_shape ?? {};
-		const pick = (k: string) => (typeof s[k] === "string" ? (s[k] as string) : undefined);
-		return { id: pick("id"), title: pick("title"), status: pick("status"), bucket: pick("status_bucket"), worker: pick("worker_status"), line: pick("status_line"), connection: pick("connection_status"), lastEventAt: pick("last_event_at"), url: pick("session_url"), requiresAction: Array.isArray(s.requires_action_details_list) ? s.requires_action_details_list : [] };
+		return sessionState(raw.response_shape ?? {});
+	}
+
+	// Сесії акаунта, найновіші першими (як `claude` CLI: /v1/code/sessions). Архівовані відкидаються.
+	async listSessions(limit = 20): Promise<SessionState[]> {
+		const t = await this.tokens();
+		const raw = await this.#json<{ data?: { response_shape?: Record<string, unknown> }[] }>("GET", `/v1/code/sessions?limit=${Math.min(100, limit * 2)}`, t, { platform: "claude_code_sdk" });
+		return (raw.data ?? [])
+			.map((x) => sessionState(x.response_shape ?? (x as Record<string, unknown>)))
+			.filter((s) => s.id && s.status !== "archived")
+			.slice(0, limit);
+	}
+
+	// Архівувати сесію (як «Archive» у застосунку; 409 — уже архівована)
+	async archive(sessionId: string): Promise<void> {
+		const t = await this.tokens();
+		try {
+			await this.#json("POST", `/v1/code/sessions/${encodeURIComponent(sessionId)}/archive`, t, { platform: "claude_code_sdk", body: {} });
+		} catch (err) {
+			if (!(err instanceof ApiError && err.status === 409)) throw err;
+		}
+	}
+
+	// Остання відповідь агента: найновіша подія assistant із текстом або result. Події йдуть від найновіших (sort_order=desc працює
+	// лише на /v1/code/sessions), rev — sequence_num події: росте з кожною новою подією, тож рівність rev означає «відповідь та сама».
+	async lastReply(sessionId: string): Promise<{ rev: number; text: string } | undefined> {
+		const t = await this.tokens();
+		const raw = await this.#json<{ data?: { sequence_num?: string | number; payload?: RawEvent }[] }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events?limit=100&sort_order=desc`, t, { platform: "claude_code_sdk" });
+		// result повторює текст останньої репліки й приходить після неї: беремо репліку, щоб rev не мінявся без зміни тексту
+		let fallback: { rev: number; text: string } | undefined;
+		for (const e of raw.data ?? []) {
+			const rev = Number(e.sequence_num) || 0;
+			const text = e.payload && replyText(e.payload);
+			if (!text) continue;
+			if (e.payload?.type === "assistant") return { rev, text };
+			fallback ??= { rev, text };
+		}
+		return fallback;
 	}
 
 	// Історія сесії, стиснута до того, що читає людина: репліки, статуси й результати ходів
@@ -216,6 +252,11 @@ export function loginReminder(status: AuthStatus, now: number, loginUrl: string)
 	return { text: `🔑 Вхід воркера в claude.ai спливає через ${days} дн. (${date} UTC). Увійди знову: ${loginUrl}`, next: now + Math.min(DAY, left) };
 }
 
+export function sessionState(s: Record<string, unknown>): SessionState {
+	const pick = (k: string) => (typeof s[k] === "string" ? (s[k] as string) : undefined);
+	return { id: pick("id"), title: pick("title"), status: pick("status"), bucket: pick("status_bucket"), worker: pick("worker_status"), line: pick("status_line"), connection: pick("connection_status"), lastEventAt: pick("last_event_at") ?? pick("updated_at"), url: pick("session_url"), requiresAction: Array.isArray(s.requires_action_details_list) ? s.requires_action_details_list : [] };
+}
+
 export class ApiError extends Error {
 	constructor(
 		readonly status: number,
@@ -229,6 +270,16 @@ type RawEvent = { type?: string; subtype?: string; message?: { content?: unknown
 export type SessionEvent = { type: string; text?: string; status?: string; error?: boolean };
 // bucket: working / completed…; worker: idle…; line — однорядковий підсумок від Anthropic; requiresAction — сесія чогось чекає від людини
 export type SessionState = { id?: string; title?: string; status?: string; bucket?: string; worker?: string; line?: string; connection?: string; lastEventAt?: string; url?: string; requiresAction: unknown[] };
+
+// Текст відповіді в події: лише текстові блоки репліки assistant (виклики інструментів — не відповідь) або текст result.
+export function replyText(e: RawEvent): string | undefined {
+	const content = e.message?.content;
+	const text =
+		e.type === "assistant" ? (typeof content === "string" ? content : Array.isArray(content) ? content.filter((b: { type?: string }) => b?.type === "text").map((b: { text?: string }) => b.text ?? "").join("\n") : "")
+		: e.type === "result" && typeof e.result === "string" ? e.result
+		: "";
+	return text.trim() || undefined;
+}
 
 // Подія сесії → коротко. Службові (env_manager_log, autocompact_state, rate_limit_event…) відкидаються.
 export function summarize(e: RawEvent): SessionEvent | undefined {

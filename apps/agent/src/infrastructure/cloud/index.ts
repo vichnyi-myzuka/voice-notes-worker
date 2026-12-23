@@ -1,7 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { tgSendMessage } from "@voice-notes/core";
 import type { ChatEnv } from "../../env";
-import { ClaudeAccount, loginReminder, type AuthStatus, type NewSessionInput, type SessionEvent, type SessionState } from "./account";
+import type { AgentStatus, CloudSessions } from "../../domain/agent";
+import { ApiError, ClaudeAccount, loginReminder, type AuthStatus, type NewSessionInput, type SessionEvent, type SessionState } from "./account";
 
 export type { AuthStatus, NewSessionInput, RefreshNote, SessionEvent, SessionState } from "./account";
 
@@ -93,6 +94,24 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "TG_OWNE
 	events(sessionId: string) {
 		return this.#account.events(sessionId);
 	}
+	listSessions(limit: number) {
+		return this.#account.listSessions(limit);
+	}
+	// undefined — сесії немає (404). ApiError через RPC не проходить, тож розрізняємо тут.
+	async sessionInfo(sessionId: string): Promise<SessionState | undefined> {
+		try {
+			return await this.#account.session(sessionId);
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 404) return undefined;
+			throw err;
+		}
+	}
+	lastReply(sessionId: string) {
+		return this.#account.lastReply(sessionId);
+	}
+	archive(sessionId: string) {
+		return this.#account.archive(sessionId);
+	}
 
 	async alarm(): Promise<void> {
 		const status = await this.#account.status();
@@ -112,6 +131,32 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "TG_OWNE
 		const origin = (await this.ctx.storage.get<string>("origin")) ?? "";
 		return `${origin}/api/cloud/login`;
 	}
+}
+
+// Стан сесії Claude → стан для диктофона: працює, поки сесія в роботі (status_bucket working чи worker running), інакше чекає.
+export function agentStatus(s: SessionState): AgentStatus {
+	return s.bucket === "working" || s.worker === "running" || s.status === "running" ? "working" : "idle";
+}
+
+// Порт CloudSessions (domain/agent) поверх DO
+export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessions {
+	const stub = ns.get(ns.idFromName("cloud"));
+	const info = (s: SessionState) => ({ id: s.id ?? "", title: s.title || s.id || "", status: agentStatus(s) });
+	return {
+		create: async (task) => {
+			const out = (await stub.createSession(task)) as { id?: string; raw: { session_url?: string } };
+			return { id: out.id, url: out.raw?.session_url };
+		},
+		// Типи RPC не виводяться для unknown (requiresAction), тож приводимо явно
+		list: async (limit) => ((await stub.listSessions(limit)) as unknown as SessionState[]).map(info),
+		info: async (id) => {
+			const s = (await stub.sessionInfo(id)) as unknown as SessionState | undefined;
+			return s ? info({ ...s, id: s.id ?? id }) : undefined;
+		},
+		lastReply: (id) => stub.lastReply(id),
+		send: async (id, text) => void (await stub.send(id, text)),
+		archive: (id) => stub.archive(id),
+	};
 }
 
 export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & CloudAccountApi {

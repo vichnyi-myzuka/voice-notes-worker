@@ -1,6 +1,6 @@
 # Хмарні сесії Claude замість контейнера (дослідження і спайк)
 
-Ідея: замість сесій OpenCode у нашому контейнері запускати Claude Code cloud sessions (claude.ai/code, застосунок Claude), які йдуть з підписки. Статус: **спайк**, нічого з цього не замінює контейнерний шлях.
+Ідея: замість сесій OpenCode у нашому контейнері запускати Claude Code cloud sessions (claude.ai/code, застосунок Claude), які йдуть з підписки. Статус: **перехід**. Shortcut і диктофон уже працюють із хмарними сесіями (нижче, «Входи агента → хмарні сесії»); бот агента в Telegram і контейнер OpenCode ще працюють, їх приберуть окремим PR, коли в хмарі будуть плагін, MCP і publish.
 
 ## Що з'ясовано (документація code.claude.com, грудень 2026)
 
@@ -104,3 +104,13 @@ Access-токен оновлюється сам, коли до кінця стр
 ## Нагадування про повторний вхід
 
 DO ставить alarm на межу строку входу мінус 3 дні (`loginReminder`), далі щодня: шле власникові в Telegram (`BOT_TOKEN`, `TG_OWNER_ID`) «вхід спливає через N дн.» з посиланням на `/api/cloud/login`, після межі — «вхід сплив». Новий вхід переставляє alarm, `logout` знімає. Для входу, зробленого до появи нагадувань, alarm ставить перший `GET /api/cloud/auth`.
+
+## Входи агента → хмарні сесії
+
+Рішення власника: агенти працюють у застосунку Claude, бот агента в Telegram вимикається (лишається бот нотаток), синхронізації Telegram із сесіями Claude немає.
+
+- **Shortcut** (`POST /shortcut`, `interface/cloud/shortcut.ts`): Whisper → роутер (`application/task`, `startCloudTask`: репозиторій, гілка `agent/<тип-назва>`, назва, модель; за замовчуванням sonnet) → `CloudSessions.create` → у відповідь посилання на сесію (Shortcut відкриває його).
+- **Диктофон** (`/device/*`, формат той самий): `CloudDevice` (`application/device/cloud.ts`) поверх порту `CloudSessions` (`domain/agent`, реалізація — `cloudSessions` в `infrastructure/cloud`). Список — `GET /v1/code/sessions` (без архівованих), стан — `status_bucket`/`worker_status`, відповідь і `rev` — найновіша репліка в `GET /v1/code/sessions/<id>/events?sort_order=desc` і її `sequence_num` (на `/v1/sessions/…/events` `sort_order` не діє), уточнення — `send`, видалення — `POST /v1/code/sessions/<id>/archive` (з коду CLI; 409 — уже архівовано). id для диктофона — id сесії без `session_`, велика літера X → `-x`. Воркер нічого не зберігає.
+- `cse_…` (з `fire`) і `session_…` — той самий id з різними префіксами.
+- Картинки для диктофона — лише https-зображення з відповіді (файли VM сесії недоступні).
+- MCP власника ще не підключено (роутерні прапорці `sure`, `silpo`… для хмари ігноруються), як і плагін з інструкціями агента: наступний PR.
