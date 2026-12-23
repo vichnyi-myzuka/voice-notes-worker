@@ -1,0 +1,9 @@
+{
+  "name": "agent",
+  "version": "0.1.0",
+  "description": "Агент власника в хмарних сесіях Claude Code: інструкції (хук SessionStart), скіли grilling/tdd/diagnosing-bugs/codebase-design/code-review, хук Stop на воркер агента, заборона мержу й push у main, MCP Sure через воркер",
+  "author": {
+    "name": "vichnyi-myzuka"
+  },
+  "homepage": "https://github.com/vichnyi-myzuka/voice-notes-worker/blob/main/docs/cloud-sessions.md"
+}

@@ -3,7 +3,7 @@ import type { AccessEnv, CloudEnv } from "../../env";
 import type { CloudAccountApi, CloudEvent, CloudLogStore, NewSessionInput } from "../../infrastructure/cloud";
 
 // СПАЙК: хмарні сесії Claude (маршрути claude.ai, див. docs/cloud-sessions.md). Воркер запускає сесію через API-тригер маршруту,
-// а хук `Stop` у репозиторії (.claude/hooks/cloud-stop.sh) шле відповідь агента назад. Події лежать у Durable Object `CloudLog`.
+// а хук `Stop` плагіна agent (plugins/agent/scripts/stop.sh) шле відповідь агента назад. Події лежать у Durable Object `CloudLog`.
 //
 //   GET  /api/cloud/fire?text=…   (Access) → запускає сесію: {ref, session_id, url, ms}
 //   GET  /api/cloud/events        (Access) → останні події: запуски і хуки (хук зіставлено з запуском за ref)
