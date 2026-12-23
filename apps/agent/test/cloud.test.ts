@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
-import type { CloudEvent, CloudLogStore } from "../src/infrastructure/cloud";
+import type { CloudAccountApi, CloudEvent, CloudLogStore } from "../src/infrastructure/cloud";
 import { fireText, handleCloud } from "../src/interface/cloud";
 
 const env = { LOCAL_DEV: "1", CLOUD_HOOK_SECRET: "hook-secret", CLAUDE_ROUTINE_URL: "https://api.example/fire", CLAUDE_ROUTINE_TOKEN: "tok" } as unknown as Env;
@@ -49,6 +49,31 @@ describe("хмарний спайк", () => {
 		// чужий або зіпсований ref не зіставляється
 		await handleCloud(hook({}, { "x-cloud-ref": "../bad" }), env, log);
 		expect(log.events.at(-1)).toMatchObject({ ref: undefined, sinceFireMs: undefined });
+	});
+
+	it("вхід і сесії: сторінка входу, обов'язкові параметри, помилка DO → 502", async () => {
+		const account = {
+			loginUrl: vi.fn(async () => "https://claude.com/cai/oauth/authorize?a=1&b=2"),
+			finishLogin: vi.fn(async () => ({ loggedIn: true, refreshes: [] })),
+			createSession: vi.fn(async () => ({ id: "session_1", raw: {} })),
+			send: vi.fn(async () => {
+				throw new Error("POST …: 404 nope");
+			}),
+		} as unknown as CloudAccountApi;
+		const page = await handleCloud(req("/api/cloud/login"), env, fakeLog(), account);
+		expect(page.headers.get("content-type")).toContain("text/html");
+		expect(await page.text()).toContain('href="https://claude.com/cai/oauth/authorize?a=1&amp;b=2"');
+
+		const form = new FormData();
+		form.set("code", "abc#st");
+		expect(await (await handleCloud(req("/api/cloud/login", { method: "POST", body: form }), env, fakeLog(), account)).json()).toEqual({ loggedIn: true, refreshes: [] });
+		expect(account.finishLogin).toHaveBeenCalledWith("abc#st");
+
+		expect((await handleCloud(req("/api/cloud/sessions?text=a", { method: "POST" }), env, fakeLog(), account)).status).toBe(400);
+		expect(await (await handleCloud(req("/api/cloud/sessions?text=a&repo=o/r", { method: "POST" }), env, fakeLog(), account)).json()).toMatchObject({ id: "session_1" });
+		const failed = await handleCloud(req("/api/cloud/sessions/session_1/send?text=x", { method: "POST" }), env, fakeLog(), account);
+		expect(failed.status).toBe(502);
+		expect(await failed.json()).toEqual({ error: "POST …: 404 nope" });
 	});
 
 	it("без Access (не LOCAL_DEV) API закрите, без налаштування маршруту — 503", async () => {
