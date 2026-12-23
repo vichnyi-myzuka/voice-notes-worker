@@ -78,7 +78,8 @@ POST /api/cloud/login  (code)        → обмін коду на токени; 
 GET  /api/cloud/auth                 → стан: scope, організація, строки access- і refresh-токена, журнал оновлень (rotated, строки)
 POST /api/cloud/auth/refresh         → примусове оновлення (перевірка, чи ротується refresh-токен і чи продовжується строк)
 POST /api/cloud/auth/logout          → забути вхід
-POST /api/cloud/sessions?text=&repo=owner/name[&branch=&model=&env=]  → нова сесія (середовище — перше активне хмарне)
+POST /api/cloud/sessions  JSON {text, repo: "owner/name", branch?, model?, environmentId?, env?, mcpServers?}
+                                     → нова сесія (середовище — перше активне хмарне); у текст дописується cloud-ref, запуск іде в журнал
 POST /api/cloud/sessions/<id>/send?text=                              → дописати
 GET  /api/cloud/sessions/<id>                                         → стан сесії і стиснута історія (репліки, статуси, result)
 ```
@@ -93,3 +94,13 @@ Access-токен оновлюється сам, коли до кінця стр
 - **Стан** (`GET /v1/code/sessions/<id>`) лежить у `response_shape`: `status_bucket` (working, completed), `worker_status` (idle…), `status_line` (підсумок ходу від Anthropic), `requires_action_details_list`, `session_url`. Там же `config.append_system_prompt`: системні вказівки Anthropic для сесії (зокрема, `gh pr`/`gh issue` і GraphQL заборонені, лише `gh api` REST).
 - У відповіді створення є `session_context.environment_variables`, `mcp_config`, `allowed_tools`: схоже, їх можна задавати при створенні (не перевірено).
 - Сесія сама виконала `/autocompact auto all` після першого ходу (видно в історії): так налаштовано акаунт або застосунок, не воркер.
+
+## Як воркер дізнається про відповіді: хук, а не опитування
+
+Хук `Stop` приходить від **усіх** хмарних сесій цього репозиторію, а не лише від маршруту: і від створених з DO, і з CLI (у журналі «ок»/«два» сесій «Спайк 4» і «Спайк 5»). Причина: середовище в акаунті одне (Default), і `CLOUD_HOOK_URL` та network secret задано в ньому, а маршрут його ж і використовує. Затримка ~6 с від створення. Тому `POST /api/cloud/sessions` дописує в текст `cloud-ref` так само, як `fire`, і записує запуск у журнал: хук зіставляється з сесією.
+
+Опитування історії (`/events`) не потрібне, поки в репозиторії є `.claude/settings.json` з хуком. Для інших репозиторіїв (без хука) лишається опитування через alarm DO; не зроблено.
+
+## Нагадування про повторний вхід
+
+DO ставить alarm на межу строку входу мінус 3 дні (`loginReminder`), далі щодня: шле власникові в Telegram (`BOT_TOKEN`, `TG_OWNER_ID`) «вхід спливає через N дн.» з посиланням на `/api/cloud/login`, після межі — «вхід сплив». Новий вхід переставляє alarm, `logout` знімає. Для входу, зробленого до появи нагадувань, alarm ставить перший `GET /api/cloud/auth`.

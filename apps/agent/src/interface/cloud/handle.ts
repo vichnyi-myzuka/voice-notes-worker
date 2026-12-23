@@ -1,6 +1,6 @@
 import { safeEqual, verifyAccess } from "@voice-notes/core";
 import type { AccessEnv, CloudEnv } from "../../env";
-import type { CloudAccountApi, CloudEvent, CloudLogStore } from "../../infrastructure/cloud";
+import type { CloudAccountApi, CloudEvent, CloudLogStore, NewSessionInput } from "../../infrastructure/cloud";
 
 // СПАЙК: хмарні сесії Claude (маршрути claude.ai, див. docs/cloud-sessions.md). Воркер запускає сесію через API-тригер маршруту,
 // а хук `Stop` у репозиторії (.claude/hooks/cloud-stop.sh) шле відповідь агента назад. Події лежать у Durable Object `CloudLog`.
@@ -36,27 +36,34 @@ async function record(log: CloudLogStore, event: CloudEvent): Promise<void> {
 //   GET  /api/cloud/auth                → стан входу і журнал оновлень токена (без токенів)
 //   POST /api/cloud/auth/refresh        → примусове оновлення (перевірка ротації refresh-токена)
 //   POST /api/cloud/auth/logout         → забути вхід
-//   POST /api/cloud/sessions?text=&repo=&branch=&model=&env=  → нова сесія
+//   POST /api/cloud/sessions  JSON {text, repo, branch?, model?, environmentId?, env?, mcpServers?} (або ті самі поля в query)
+//                                    → нова сесія; у текст дописується cloud-ref, як у fire, тож хук Stop зіставляється з нею
 //   POST /api/cloud/sessions/<id>/send?text=                  → дописати
 //   GET  /api/cloud/sessions/<id>                             → стан і стиснута історія
-async function handleAccount(req: Request, url: URL, account: CloudAccountApi): Promise<Response | null> {
+async function handleAccount(req: Request, url: URL, account: CloudAccountApi, log: CloudLogStore): Promise<Response | null> {
 	const path = url.pathname.slice(CLOUD_API_PATH.length);
 	const q = (k: string) => url.searchParams.get(k)?.trim() || undefined;
-	if (path === "login" && req.method === "GET") return loginPage(await account.loginUrl());
+	if (path === "login" && req.method === "GET") return loginPage(await account.loginUrl(url.origin));
 	if (path === "login" && req.method === "POST") {
 		const form = await req.formData().catch(() => undefined);
 		const code = String(form?.get("code") ?? q("code") ?? "").trim();
 		if (!code) return json({ error: "code is required" }, 400);
 		return json(await account.finishLogin(code));
 	}
-	if (path === "auth" && req.method === "GET") return json(await account.authStatus());
+	if (path === "auth" && req.method === "GET") return json(await account.authStatus(url.origin));
 	if (path === "auth/refresh" && req.method === "POST") return json(await account.refreshNow());
 	if (path === "auth/logout" && req.method === "POST") return json((await account.logout(), { ok: true }));
 	if (path === "sessions" && req.method === "POST") {
-		const text = q("text");
-		const repo = q("repo");
+		const body = req.headers.get("content-type")?.includes("json") ? await req.json<Partial<NewSessionInput>>().catch(() => ({}) as Partial<NewSessionInput>) : {};
+		const text = (body.text ?? q("text"))?.trim();
+		const repo = (body.repo ?? q("repo"))?.trim();
 		if (!text || !repo) return json({ error: "text and repo are required" }, 400);
-		return json(await account.createSession({ text, repo, branch: q("branch"), model: q("model"), environmentId: q("env") }));
+		const ref = newRef();
+		const started = Date.now();
+		const created = await account.createSession({ ...body, text: fireText(text, ref), repo, branch: body.branch ?? q("branch"), model: body.model ?? q("model"), environmentId: body.environmentId ?? q("env") });
+		const out = { ref, id: created.id, url: (created.raw as { session_url?: string } | undefined)?.session_url, ms: Date.now() - started };
+		await record(log, { type: "fire", at: Date.now(), ref, data: { source: "api", ...out } });
+		return json({ ...out, raw: created.raw });
 	}
 	const m = /^sessions\/([\w-]+)(\/send)?$/.exec(path);
 	if (m?.[2] && req.method === "POST") {
@@ -129,7 +136,7 @@ export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: 
 	if (url.pathname === `${CLOUD_API_PATH}events` && req.method === "GET") return json({ events: await log.list() });
 
 	if (account && url.pathname.startsWith(`${CLOUD_API_PATH}`)) {
-		const res = await handleAccount(req, url, account).catch((err: unknown) => json({ error: err instanceof Error ? err.message : String(err) }, 502));
+		const res = await handleAccount(req, url, account, log).catch((err: unknown) => json({ error: err instanceof Error ? err.message : String(err) }, 502));
 		if (res) return res;
 	}
 

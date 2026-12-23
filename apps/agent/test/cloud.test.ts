@@ -61,6 +61,7 @@ describe("хмарний спайк", () => {
 			}),
 		} as unknown as CloudAccountApi;
 		const page = await handleCloud(req("/api/cloud/login"), env, fakeLog(), account);
+		expect(account.loginUrl).toHaveBeenCalledWith("https://agent.example");
 		expect(page.headers.get("content-type")).toContain("text/html");
 		expect(await page.text()).toContain('href="https://claude.com/cai/oauth/authorize?a=1&amp;b=2"');
 
@@ -70,7 +71,13 @@ describe("хмарний спайк", () => {
 		expect(account.finishLogin).toHaveBeenCalledWith("abc#st");
 
 		expect((await handleCloud(req("/api/cloud/sessions?text=a", { method: "POST" }), env, fakeLog(), account)).status).toBe(400);
-		expect(await (await handleCloud(req("/api/cloud/sessions?text=a&repo=o/r", { method: "POST" }), env, fakeLog(), account)).json()).toMatchObject({ id: "session_1" });
+		const log = fakeLog();
+		const created = await (await handleCloud(req("/api/cloud/sessions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "a", repo: "o/r", env: { SPIKE: "1" } }) }), env, log, account)).json<{ id: string; ref: string }>();
+		expect(created).toMatchObject({ id: "session_1" });
+		expect(account.createSession).toHaveBeenCalledWith(expect.objectContaining({ text: fireText("a", created.ref), repo: "o/r", env: { SPIKE: "1" } }));
+		expect(log.events.at(-1)).toMatchObject({ type: "fire", ref: created.ref, data: { source: "api", id: "session_1" } });
+		// хук із тим самим ref зіставляється зі створеною сесією
+		expect(await (await handleCloud(hook({}, { "x-cloud-ref": created.ref }), env, log)).json()).toEqual({ ok: true, matched: true });
 		const failed = await handleCloud(req("/api/cloud/sessions/session_1/send?text=x", { method: "POST" }), env, fakeLog(), account);
 		expect(failed.status).toBe(502);
 		expect(await failed.json()).toEqual({ error: "POST …: 404 nope" });

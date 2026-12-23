@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLIENT_ID, ClaudeAccount, MANUAL_REDIRECT_URL, TOKEN_URL, summarize, type Storage } from "../src/infrastructure/cloud/account";
+import { CLIENT_ID, ClaudeAccount, MANUAL_REDIRECT_URL, REMIND_BEFORE_MS, TOKEN_URL, loginReminder, summarize, type Storage } from "../src/infrastructure/cloud/account";
 
 // Сховище DO у пам'яті
 function memory(): Storage & { map: Map<string, unknown> } {
@@ -108,6 +108,13 @@ describe("сесії через HTTP API", () => {
 		expect(body.events[0].data.message).toEqual({ role: "user", content: "Задача" });
 		expect(body.session_context.sources[0].url).toBe("https://github.com/owner/repo");
 		expect(body.session_context.outcomes[0].git_info.branches).toEqual(["agent/x"]);
+		expect(body.session_context).not.toHaveProperty("environment_variables");
+
+		const withEnv = stubFetch(() => Response.json({ id: "session_2" }));
+		await account.createSession({ text: "a", repo: "o/r", environmentId: "env_1", env: { SPIKE: "1" }, mcpServers: { wiki: { type: "http", url: "https://mcp.example/mcp" } } });
+		const ctx = JSON.parse(withEnv[0].init.body as string).session_context;
+		expect(ctx.environment_variables).toEqual({ SPIKE: "1" });
+		expect(ctx.mcp_config).toEqual({ mcpServers: { wiki: { type: "http", url: "https://mcp.example/mcp" } } });
 	});
 
 	it("send дописує в сесію, помилка API несе статус", async () => {
@@ -127,6 +134,22 @@ describe("сесії через HTTP API", () => {
 		const state = await account.session("session_1");
 		expect(state).toMatchObject({ id: "session_1", bucket: "completed", worker: "idle", line: "відповіла «два»", requiresAction: [] });
 		expect(JSON.stringify(state)).not.toContain("промпт");
+	});
+
+	it("нагадування про вхід: чекає до межі мінус 3 дні, потім щодня, після кінця строку — останнє", () => {
+		const day = 86_400_000;
+		const status = { loggedIn: true, refreshExpiresAt: 30 * day, refreshes: [] };
+		expect(loginReminder(status, 0, "L")).toEqual({ next: 30 * day - REMIND_BEFORE_MS });
+		const soon = loginReminder(status, 28 * day, "https://agent/api/cloud/login");
+		expect(soon.text).toContain("через 2 дн.");
+		expect(soon.text).toContain("https://agent/api/cloud/login");
+		expect(soon.next).toBe(29 * day);
+		const late = loginReminder(status, 30 * day - 1000, "L");
+		expect(late.next).toBe(30 * day); // не пізніше межі
+		const gone = loginReminder(status, 31 * day, "L");
+		expect(gone.text).toContain("сплив");
+		expect(gone.next).toBeUndefined();
+		expect(loginReminder({ loggedIn: false, refreshes: [] }, 0, "L")).toEqual({});
 	});
 
 	it("summarize лишає репліки, статуси й результати", () => {
