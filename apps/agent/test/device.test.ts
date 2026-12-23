@@ -49,7 +49,7 @@ describe("Device (правила)", () => {
 
 	it("rev росте лише коли змінилась відповідь", async () => {
 		const { device, oc } = await setup();
-		expect(await device.deviceReply("sess-aaaa")).toEqual({ rev: 1, status: "working", text: "Привіт" });
+		expect(await device.deviceReply("sess-aaaa")).toEqual({ rev: 1, status: "working", text: "Привіт", media: false });
 		expect((await device.deviceReply("sess-aaaa"))?.rev).toBe(1);
 		const replies = (oc.client.lastReply = vi.fn(async () => ({ id: "m1", text: "Привіт, світе" })));
 		expect((await device.deviceReply("sess-aaaa"))?.rev).toBe(2); // текст поточної відповіді виріс
@@ -59,9 +59,9 @@ describe("Device (правила)", () => {
 
 	it("сплячий контейнер віддає останній відомий текст, без нього rev 0", async () => {
 		const { device, store } = await setup({ running: false });
-		expect(await device.deviceReply("sess-aaaa")).toEqual({ rev: 0, status: "stopped", text: "" });
+		expect(await device.deviceReply("sess-aaaa")).toEqual({ rev: 0, status: "stopped", text: "", media: false });
 		await store.saveReply("sess-aaaa", { rev: 4, key: "m", text: "було" });
-		expect(await device.deviceReply("sess-aaaa")).toEqual({ rev: 4, status: "stopped", text: "було" });
+		expect(await device.deviceReply("sess-aaaa")).toEqual({ rev: 4, status: "stopped", text: "було", media: false });
 		expect(await device.deviceReply("nope")).toBeUndefined();
 	});
 

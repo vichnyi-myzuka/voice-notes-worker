@@ -32,6 +32,7 @@ export type SessionObject = {
 	connections(detail: boolean): Promise<ConnectionsInfo>;
 	deviceSessions(): Promise<DeviceSession[]>;
 	deviceReply(id: string): Promise<DeviceReply | undefined>;
+	deviceMedia(id: string): Promise<Uint8Array | undefined>;
 	deviceResume(id: string, text: string, basedOn: number): Promise<ReplyOutcome>;
 	fetch(req: Request): Promise<Response>;
 };
@@ -78,6 +79,7 @@ export const durableAgent = (ns: { getByName(name: string): SessionObject }, ori
 		connections: (detail) => computer().connections(detail),
 		deviceSessions: () => computer().deviceSessions(),
 		deviceReply: (id) => computer().deviceReply(id),
+		deviceMedia: (id) => computer().deviceMedia(id),
 		deviceResume: (id, text, basedOn) => computer().deviceResume(id, text, basedOn),
 	};
 };

@@ -272,6 +272,10 @@ export class AgentSession extends DurableObject<Env> {
 		return this.device.deviceReply(id);
 	}
 
+	deviceMedia(id: string): Promise<Uint8Array | undefined> {
+		return this.device.deviceMedia(id);
+	}
+
 	deviceResume(id: string, text: string, basedOn: number): Promise<ReplyOutcome> {
 		return this.device.deviceResume(id, text, basedOn);
 	}

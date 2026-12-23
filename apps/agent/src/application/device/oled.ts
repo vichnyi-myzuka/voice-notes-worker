@@ -3,6 +3,7 @@
 // Markdown як прості слова: `[текст](посилання)` → `текст`, `**x**`, `` `x` ``, `# заголовок` → без розмітки.
 export function plain(text: string): string {
 	return text
+		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
 		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
 		.replace(/\*\*|__|`/g, "")
 		.replace(/^\s{0,3}#{1,6}\s+/gm, "");

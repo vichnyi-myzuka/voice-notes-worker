@@ -30,6 +30,7 @@ describe("durableAgent", () => {
 			connections: vi.fn(async () => ({ running: false })),
 			deviceSessions: vi.fn(async () => []),
 			deviceReply: vi.fn(async () => undefined),
+			deviceMedia: vi.fn(async () => undefined),
 			deviceResume: vi.fn(async () => "ok" as const),
 			loginUrl: vi.fn(async () => "https://mcp.silpo.ua/authorize"),
 			loginCallback: vi.fn(async () => true),
