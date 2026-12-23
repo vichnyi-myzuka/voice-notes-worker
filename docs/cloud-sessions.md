@@ -36,3 +36,34 @@ POST /device/cloud/hook         (x-secret, x-cloud-ref) → приймає ті�
 - Затримка від `fire` до хука: ~5–6 с для простої відповіді (запит «виконай `date -u`»: відповідь `fire` за 1,1 с, хук через 6,1 с після неї).
 - Текст відповіді агента в тілі хука є: поле `last_assistant_message`. Повний набір ключів: `session_id`, `transcript_path`, `cwd`, `scratchpad_dir`, `prompt_id`, `permission_mode`, `effort`, `model`, `context_window`, `hook_event_name`, `stop_hook_active`, `last_assistant_message`, `background_tasks`, `session_crons`.
 - Дві вади першої версії, виправлені далі: журнал у пам'яті ізолята не бачив хука (`/api/cloud/events` показував лише `fire`, хук було видно тільки в логах), і `session_id` хука не збігається з `cse_…`, тож запуск і відповідь не зіставлялись.
+
+## Другий і третій заміри (журнал у DO, задача з PR)
+
+- Після переходу на `CloudLog` хук видно в `/api/cloud/events` і зіставлено із запуском за `ref` (`sinceFireMs` 5900).
+- Задача «створи гілку, файл, коміт, push і PR»: сесія маршруту зробила все сама. Гілка `claude/<випадкова назва>` (не наша `agent/…`), PR від імені акаунта власника (GitHub підключено до claude.ai), тож власник не може схвалити його як рев'ювер. `Stop` прийшов один раз, через 26 с, з посиланням на PR у `last_assistant_message`.
+
+## Звичайні сесії через HTTP API (без маршруту)
+
+Записано трафік CLI `claude` 2.1.318 (`claude --cloud "…"` і `claude -p "…" --cloud <id>`) через mitmproxy. CLI сам ходить на HTTP API, тож ті самі запити може робити воркер чи Durable Object. API не документоване: адреси, заголовки й beta можуть змінитися з будь-яким релізом CLI.
+
+Спільні заголовки: `Authorization: Bearer <access token>`, `anthropic-version: 2023-06-01`, `anthropic-client-platform: claude_code_cli` (або `claude_code_sdk`), `content-type: application/json`.
+
+```
+GET  /v1/environment_providers?limit=100      (+ x-organization-uuid) → середовища; environment_id для створення
+POST /v1/sessions                             (+ x-organization-uuid, anthropic-beta: ccr-byoc-2025-07-29) → нова сесія
+     {title, events: [{type: "event", data: {uuid, session_id: "", type: "user", parent_tool_use_id: null,
+       message: {role: "user", content: "<задача>"}}}],
+      session_context: {sources: [{type: "git_repository", url: "https://github.com/<owner>/<repo>", revision: "main"}],
+        outcomes: [{type: "git_repository", git_info: {type: "github", repo: "<owner>/<repo>", branches: ["claude/<гілка>"]}}],
+        model: "claude-opus-5-5"},
+      environment_id: "env_…"}
+POST /v1/code/sessions/<id>/events            → дописати в наявну сесію
+     {events: [{payload: {uuid, session_id: "<id>", type: "user", parent_tool_use_id: null, message: {role: "user", content: "…"}}}]}
+GET  /v1/code/sessions/<id>                   → стан: worker_status (idle…), status_line («відповіла одним словом…»), title, теги
+GET  /v1/sessions/<id>/events                 → уся історія: user, assistant, system/status, result {result: "<відповідь>"}, prompt_suggestion…
+```
+
+- Гілку для результату задає `outcomes[].git_info.branches`, тож можна давати свої назви (`agent/…`). Не перевірено.
+- Після кожного ходу в подіях є `result` з текстом відповіді: читаючи події, можна обійтися без хука `Stop` і без маршрутів (і їхнього ліміту 30 запусків на годину). Ціна — опитування.
+- **Токен.** Довгий `setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`) на всіх цих адресах отримує 401 `oauth_scope_insufficient`. Потрібен токен повного входу (`claude auth login`): scopes `user:inference`, `user:profile`, `user:sessions:claude_code` та інші. Access-токен живе кілька годин, refresh-токен ~30 днів (у перевіреного лишалось 17); оновлення — `POST https://platform.claude.com/v1/oauth/token` (формат запиту ще не записано). Чи подовжується строк refresh-токена після оновлення, невідомо.
+- Перевірено (сесія створена з CLI, дописування і читання — і з CLI, і `curl`): створення, дописування («ок», потім «два»), читання стану й подій.
