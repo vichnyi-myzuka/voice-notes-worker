@@ -13,6 +13,8 @@ export const SCOPES = "user:profile user:inference user:sessions:claude_code";
 const REFRESH_BEFORE_MS = 5 * 60_000;
 const MAX_REFRESH_LOG = 20;
 
+export type NewSessionInput = { text: string; repo: string; branch?: string; model?: string; environmentId?: string; env?: Record<string, string>; mcpServers?: Record<string, unknown> };
+
 export type Storage = { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>; delete(key: string): Promise<boolean> };
 
 type Tokens = { access: string; refresh: string; expiresAt: number; refreshExpiresAt?: number; scope: string; orgUuid?: string; obtainedAt: number };
@@ -141,8 +143,9 @@ export class ClaudeAccount {
 		return (text ? JSON.parse(text) : {}) as T;
 	}
 
-	// Нова хмарна сесія (як `claude --cloud "…"`): репозиторій GitHub, гілка для результату і середовище (за замовчуванням перше хмарне)
-	async createSession(input: { text: string; repo: string; branch?: string; model?: string; environmentId?: string }): Promise<{ id?: string; raw: unknown }> {
+	// Нова хмарна сесія (як `claude --cloud "…"`): репозиторій GitHub, гілка для результату (сервер додає до неї суфікс), середовище
+	// (за замовчуванням перше хмарне), змінні середовища і MCP-сервери сесії (поля session_context, які сервер повертає; перевіряє спайк)
+	async createSession(input: NewSessionInput): Promise<{ id?: string; raw: unknown }> {
 		const t = await this.tokens();
 		const org = await this.#orgUuid(t);
 		const environmentId = input.environmentId ?? (await this.#defaultEnvironment(t, org));
@@ -156,6 +159,8 @@ export class ClaudeAccount {
 					sources: [{ type: "git_repository", url: `https://github.com/${input.repo}`, revision: "main" }],
 					outcomes: [{ type: "git_repository", git_info: { type: "github", repo: input.repo, branches: [input.branch ?? `claude/${crypto.randomUUID().slice(0, 8)}`] } }],
 					model: input.model ?? "claude-opus-5-5",
+					...(input.env && { environment_variables: input.env }),
+					...(input.mcpServers && { mcp_config: { mcpServers: input.mcpServers } }),
 				},
 				environment_id: environmentId,
 			},
@@ -179,10 +184,13 @@ export class ClaudeAccount {
 		});
 	}
 
-	// Стан сесії (worker_status, status_line…) як є
-	async session(sessionId: string): Promise<unknown> {
+	// Стан сесії: відповідь лежить у `response_shape`; лишаємо те, що читає людина (без config, де системний промпт сесії)
+	async session(sessionId: string): Promise<SessionState> {
 		const t = await this.tokens();
-		return this.#json("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}`, t, { platform: "claude_code_sdk" });
+		const raw = await this.#json<{ response_shape?: Record<string, unknown> }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}`, t, { platform: "claude_code_sdk" });
+		const s = raw.response_shape ?? {};
+		const pick = (k: string) => (typeof s[k] === "string" ? (s[k] as string) : undefined);
+		return { id: pick("id"), title: pick("title"), status: pick("status"), bucket: pick("status_bucket"), worker: pick("worker_status"), line: pick("status_line"), connection: pick("connection_status"), lastEventAt: pick("last_event_at"), url: pick("session_url"), requiresAction: Array.isArray(s.requires_action_details_list) ? s.requires_action_details_list : [] };
 	}
 
 	// Історія сесії, стиснута до того, що читає людина: репліки, статуси й результати ходів
@@ -192,6 +200,20 @@ export class ClaudeAccount {
 		const raw = await this.#json<{ data?: RawEvent[]; has_more?: boolean }>("GET", `/v1/sessions/${encodeURIComponent(sessionId)}/events`, t, { org, beta: "ccr-byoc-2025-07-29" });
 		return { events: (raw.data ?? []).map(summarize).filter((e): e is SessionEvent => !!e), hasMore: raw.has_more };
 	}
+}
+
+// Нагадування про повторний вхід: строк refresh-токена фіксований (~29 днів від входу) і з оновленням не продовжується.
+// Повертає текст (якщо пора нагадати) і коли перевірити наступного разу (undefined — більше не треба).
+export const REMIND_BEFORE_MS = 3 * 86_400_000;
+const DAY = 86_400_000;
+export function loginReminder(status: AuthStatus, now: number, loginUrl: string): { text?: string; next?: number } {
+	if (!status.loggedIn || !status.refreshExpiresAt) return {};
+	const left = status.refreshExpiresAt - now;
+	if (left > REMIND_BEFORE_MS) return { next: status.refreshExpiresAt - REMIND_BEFORE_MS };
+	const date = new Date(status.refreshExpiresAt).toISOString().slice(0, 16).replace("T", " ");
+	if (left <= 0) return { text: `🔑 Вхід воркера в claude.ai сплив (${date} UTC): хмарні сесії не працюють. Увійди знову: ${loginUrl}` };
+	const days = Math.ceil(left / DAY);
+	return { text: `🔑 Вхід воркера в claude.ai спливає через ${days} дн. (${date} UTC). Увійди знову: ${loginUrl}`, next: now + Math.min(DAY, left) };
 }
 
 export class ApiError extends Error {
@@ -205,6 +227,8 @@ export class ApiError extends Error {
 
 type RawEvent = { type?: string; subtype?: string; message?: { content?: unknown }; result?: unknown; status?: unknown; is_error?: unknown };
 export type SessionEvent = { type: string; text?: string; status?: string; error?: boolean };
+// bucket: working / completed…; worker: idle…; line — однорядковий підсумок від Anthropic; requiresAction — сесія чогось чекає від людини
+export type SessionState = { id?: string; title?: string; status?: string; bucket?: string; worker?: string; line?: string; connection?: string; lastEventAt?: string; url?: string; requiresAction: unknown[] };
 
 // Подія сесії → коротко. Службові (env_manager_log, autocompact_state, rate_limit_event…) відкидаються.
 export function summarize(e: RawEvent): SessionEvent | undefined {

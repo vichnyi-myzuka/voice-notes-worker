@@ -1,11 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
-import { ClaudeAccount, type AuthStatus, type SessionEvent } from "./account";
+import { tgSendMessage } from "@voice-notes/core";
+import type { ChatEnv } from "../../env";
+import { ClaudeAccount, loginReminder, type AuthStatus, type NewSessionInput, type SessionEvent, type SessionState } from "./account";
 
-export type { AuthStatus, RefreshNote, SessionEvent } from "./account";
+export type { AuthStatus, NewSessionInput, RefreshNote, SessionEvent, SessionState } from "./account";
 
 // СПАЙК (docs/cloud-sessions.md): Durable Object хмарних сесій Claude, один екземпляр (`cloud`) на воркер.
-// 1. Журнал подій маршруту: запит `fire` і хук `Stop` приходять у різні ізоляти, пам'ять ізолята їх не зводить (хвіст з MAX_EVENTS).
+// 1. Журнал подій: запуски (маршрут чи API) і хуки `Stop` приходять у різні ізоляти, пам'ять ізолята їх не зводить (хвіст з MAX_EVENTS).
 // 2. Власний вхід воркера в claude.ai (ClaudeAccount) і звичайні сесії через HTTP API. Токени не покидають DO.
+// 3. Alarm: нагадування власникові в Telegram за REMIND_BEFORE_MS до кінця строку входу.
 export type CloudEvent = {
 	type: "fire" | "hook";
 	at: number;
@@ -19,25 +22,23 @@ export interface CloudLogStore {
 	list(): Promise<CloudEvent[]>;
 }
 
-export type NewSession = { text: string; repo: string; branch?: string; model?: string; environmentId?: string };
-
 // Вхід і сесії: те, що бачить interface/cloud (самих токенів тут немає)
 export interface CloudAccountApi {
-	loginUrl(): Promise<string>;
+	loginUrl(origin: string): Promise<string>;
 	finishLogin(code: string): Promise<AuthStatus>;
-	authStatus(): Promise<AuthStatus>;
+	authStatus(origin?: string): Promise<AuthStatus>;
 	refreshNow(): Promise<AuthStatus>;
 	logout(): Promise<void>;
-	createSession(input: NewSession): Promise<{ id?: string; raw: unknown }>;
+	createSession(input: NewSessionInput): Promise<{ id?: string; raw: unknown }>;
 	send(sessionId: string, text: string): Promise<unknown>;
-	session(sessionId: string): Promise<unknown>;
+	session(sessionId: string): Promise<SessionState>;
 	events(sessionId: string): Promise<{ events: SessionEvent[]; hasMore?: boolean }>;
 }
 
 const MAX_EVENTS = 50;
 const KEY = "events";
 
-export class CloudLog extends DurableObject implements CloudLogStore, CloudAccountApi {
+export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "TG_OWNER_ID">> implements CloudLogStore, CloudAccountApi {
 	#account = new ClaudeAccount({
 		get: (k) => this.ctx.storage.get(`account:${k}`),
 		put: (k, v) => this.ctx.storage.put(`account:${k}`, v),
@@ -54,24 +55,33 @@ export class CloudLog extends DurableObject implements CloudLogStore, CloudAccou
 		return (await this.ctx.storage.get<CloudEvent[]>(KEY)) ?? [];
 	}
 
-	// RPC бачить лише методи прототипу, тому звичайні методи, а не поля-стрілки
-	loginUrl() {
+	// RPC бачить лише методи прототипу, тому звичайні методи, а не поля-стрілки.
+	// origin — адреса воркера для посилання в нагадуванні.
+	async loginUrl(origin: string) {
+		await this.ctx.storage.put("origin", origin);
 		return this.#account.startLogin();
 	}
-	finishLogin(code: string) {
-		return this.#account.finishLogin(code);
+	async finishLogin(code: string) {
+		const status = await this.#account.finishLogin(code);
+		await this.#schedule(status);
+		return status;
 	}
-	authStatus() {
-		return this.#account.status();
+	// Заодно запам'ятовує адресу воркера і ставить нагадування, якщо його ще немає (вхід, зроблений до появи нагадувань)
+	async authStatus(origin?: string) {
+		if (origin) await this.ctx.storage.put("origin", origin);
+		const status = await this.#account.status();
+		if (!(await this.ctx.storage.getAlarm())) await this.#schedule(status);
+		return status;
 	}
 	async refreshNow() {
 		await this.#account.tokens(true);
 		return this.#account.status();
 	}
-	logout() {
-		return this.#account.logout();
+	async logout() {
+		await this.#account.logout();
+		await this.ctx.storage.deleteAlarm();
 	}
-	createSession(input: NewSession) {
+	createSession(input: NewSessionInput) {
 		return this.#account.createSession(input);
 	}
 	send(sessionId: string, text: string) {
@@ -83,6 +93,25 @@ export class CloudLog extends DurableObject implements CloudLogStore, CloudAccou
 	events(sessionId: string) {
 		return this.#account.events(sessionId);
 	}
+
+	async alarm(): Promise<void> {
+		const status = await this.#account.status();
+		const { text } = loginReminder(status, Date.now(), await this.#loginLink());
+		if (text && this.env.BOT_TOKEN && this.env.TG_OWNER_ID) await tgSendMessage({ BOT_TOKEN: this.env.BOT_TOKEN }, this.env.TG_OWNER_ID, text);
+		else if (text) console.log("cloud login reminder (no BOT_TOKEN/TG_OWNER_ID):", text);
+		await this.#schedule(status);
+	}
+
+	async #schedule(status: AuthStatus): Promise<void> {
+		const { next } = loginReminder(status, Date.now(), "");
+		if (next) await this.ctx.storage.setAlarm(next);
+		else await this.ctx.storage.deleteAlarm();
+	}
+
+	async #loginLink(): Promise<string> {
+		const origin = (await this.ctx.storage.get<string>("origin")) ?? "";
+		return `${origin}/api/cloud/login`;
+	}
 }
 
 export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & CloudAccountApi {
@@ -90,14 +119,14 @@ export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & 
 	return {
 		add: (e) => stub.add(e),
 		list: () => stub.list(),
-		loginUrl: () => stub.loginUrl(),
+		loginUrl: (origin) => stub.loginUrl(origin),
 		finishLogin: (code) => stub.finishLogin(code),
-		authStatus: () => stub.authStatus(),
+		authStatus: (origin) => stub.authStatus(origin),
 		refreshNow: () => stub.refreshNow(),
 		logout: () => stub.logout(),
 		createSession: (input) => stub.createSession(input) as Promise<{ id?: string; raw: unknown }>,
 		send: (id, text) => stub.send(id, text) as Promise<unknown>,
-		session: (id) => stub.session(id) as Promise<unknown>,
+		session: (id) => stub.session(id),
 		events: (id) => stub.events(id),
 	};
 }
