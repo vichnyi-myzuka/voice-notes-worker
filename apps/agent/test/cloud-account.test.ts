@@ -152,6 +152,36 @@ describe("сесії через HTTP API", () => {
 		expect(loginReminder({ loggedIn: false, refreshes: [] }, 0, "L")).toEqual({});
 	});
 
+	it("lastReply: найновіша репліка з текстом (не виклик інструмента і не result, що її повторює); rev — sequence_num", async () => {
+		const { account } = await loggedIn();
+		const calls = stubFetch(() =>
+			Response.json({
+				data: [
+					{ sequence_num: "9", payload: { type: "result", subtype: "success", result: "Готово" } },
+					{ sequence_num: "8", payload: { type: "assistant", message: { content: [{ type: "text", text: "Готово" }] } } },
+					{ sequence_num: "7", payload: { type: "assistant", message: { content: [{ type: "tool_use" }] } } },
+				],
+			}),
+		);
+		expect(await account.lastReply("session_1")).toEqual({ rev: 8, text: "Готово" });
+		expect(calls[0].url).toBe("https://api.anthropic.com/v1/code/sessions/session_1/events?limit=100&sort_order=desc");
+
+		stubFetch(() => Response.json({ data: [{ sequence_num: "3", payload: { type: "result", subtype: "success", result: "лише result" } }] }));
+		expect(await account.lastReply("session_1")).toEqual({ rev: 3, text: "лише result" });
+	});
+
+	it("listSessions відкидає архівовані; archive терпить 409", async () => {
+		const { account } = await loggedIn();
+		stubFetch(() => Response.json({ data: [{ response_shape: { id: "session_1", title: "a", status: "running" } }, { response_shape: { id: "session_2", title: "b", status: "archived" } }] }));
+		expect((await account.listSessions(10)).map((s) => s.id)).toEqual(["session_1"]);
+
+		const calls = stubFetch(() => new Response("already", { status: 409 }));
+		await account.archive("session_1");
+		expect(calls[0].url).toBe("https://api.anthropic.com/v1/code/sessions/session_1/archive");
+		stubFetch(() => new Response("boom", { status: 500 }));
+		await expect(account.archive("session_1")).rejects.toThrow(/500/);
+	});
+
 	it("summarize лишає репліки, статуси й результати", () => {
 		expect(summarize({ type: "assistant", message: { content: [{ type: "text", text: "ок" }, { type: "tool_use" }] } })).toEqual({ type: "assistant", text: "ок [tool_use]" });
 		expect(summarize({ type: "result", subtype: "success", result: "два" })).toEqual({ type: "result", text: "два", error: false });
