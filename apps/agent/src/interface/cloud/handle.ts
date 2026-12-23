@@ -42,6 +42,12 @@ export async function handleCloud(req: Request, env: AccessEnv & CloudEnv): Prom
 			// не JSON: лишаємо текстом
 		}
 		const at = Date.now();
+		// Окремий рядок: ключі тіла хука і текст останньої відповіді агента (якщо є), бо record() обрізає лог до 500 символів
+		if (data && typeof data === "object") {
+			const body = data as Record<string, unknown>;
+			const last = body.last_assistant_message;
+			console.log("cloud hook keys", Object.keys(body).join(","), "last_assistant_message:", typeof last === "string" ? last.slice(0, 1000) : "(немає)");
+		}
 		record({ type: "hook", at, sinceFireMs: lastFireAt ? at - lastFireAt : undefined, data: JSON.stringify(data).slice(0, MAX_KEEP) });
 		return json({ ok: true });
 	}
