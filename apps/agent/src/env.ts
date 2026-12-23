@@ -94,6 +94,14 @@ export interface FirmwareEnv {
 	RECORDER_FIRMWARE_KEY?: string;
 }
 
-export interface Env extends AccessEnv, ContainerEnv, ChatEnv, GithubEnv, PublishEnv, McpEnv, FirmwareEnv {
+// Спайк хмарних сесій Claude (interface/cloud): API-тригер маршруту claude.ai (Fire URL і токен) і секрет, яким хук `Stop` у хмарній
+// сесії підписує запит на /device/cloud/hook (заголовок x-secret). Усе лише у воркері.
+export interface CloudEnv {
+	CLAUDE_ROUTINE_URL?: string;
+	CLAUDE_ROUTINE_TOKEN?: string;
+	CLOUD_HOOK_SECRET?: string;
+}
+
+export interface Env extends AccessEnv, ContainerEnv, ChatEnv, GithubEnv, PublishEnv, McpEnv, FirmwareEnv, CloudEnv {
 	AGENT_SESSION: DurableObjectNamespace<AgentSession>;
 }

@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLOUD_HOOK_URL\" ] && [ -n \"$CLOUD_HOOK_SECRET\" ] && curl -sS -m 20 -X POST -H \"x-secret: $CLOUD_HOOK_SECRET\" -H 'content-type: application/json' --data-binary @- \"$CLOUD_HOOK_URL\" >/dev/null || true",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
