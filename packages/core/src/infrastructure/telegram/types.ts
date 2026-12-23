@@ -58,6 +58,7 @@ export type TgMethods = {
 	sendVoice: { params: { chat_id: ChatId; voice: string; caption: string }; result: MessageRef };
 	// photo — id файлу чи https-адреса (для завантаження файлу body — FormData)
 	sendPhoto: { params: { chat_id: ChatId; photo: string; caption: string; message_thread_id?: number }; result: MessageRef };
+	sendAnimation: { params: { chat_id: ChatId; animation: string; caption: string; message_thread_id?: number }; result: MessageRef };
 	editMessageText: {
 		params: { chat_id: ChatId; message_id: number; text: string; parse_mode?: "HTML"; entities?: TgEntity[]; link_preview_options?: { is_disabled: boolean }; reply_markup?: TgInlineKeyboard };
 		result: MessageRef;

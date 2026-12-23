@@ -46,4 +46,16 @@ describe("sendImages", () => {
 		expect(form.get("photo")).toBeInstanceOf(Blob);
 		expect(JSON.parse(sent[1].body as string)).toMatchObject({ photo: "https://x.test/a.png", message_thread_id: 77 });
 	});
+	it("gif йде як sendAnimation (файл і https, в т.ч. з query), решта — sendPhoto", async () => {
+		const sent: { url: string; body: unknown }[] = [];
+		vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => (sent.push({ url, body: init.body }), Response.json({ ok: true, result: { message_id: 1 } }))));
+		const read = vi.fn(async () => new Uint8Array([1]));
+		await sendImages({ BOT_TOKEN: "t" }, 5, [{ source: "/tmp/a.GIF", caption: "анім" }, { source: "https://x.test/b.gif?x=1", caption: "" }, { source: "https://x.test/c.png?f=a.gif", caption: "" }], read);
+		expect(sent.map((s) => s.url.split("/").pop())).toEqual(["sendAnimation", "sendAnimation", "sendPhoto"]);
+		const form = sent[0].body as FormData;
+		expect(form.get("animation")).toBeInstanceOf(Blob);
+		expect(form.get("photo")).toBeNull();
+		expect(JSON.parse(sent[1].body as string)).toMatchObject({ animation: "https://x.test/b.gif?x=1" });
+		expect(JSON.parse(sent[2].body as string)).toMatchObject({ photo: "https://x.test/c.png?f=a.gif" });
+	});
 });

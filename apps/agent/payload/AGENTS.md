@@ -68,7 +68,7 @@ This container has no ESP toolchain, so do not try to install one or run `cargo 
 ## Images
 
 - Photos the owner sends in Telegram arrive as image attachments of the message: look at them directly, they are not transcribed for you.
-- To show the owner an image (a screenshot, chart, generated or downloaded picture), save it as a png/jpg/gif/webp file (up to 10 MB) under `/workspace` or `/tmp` and put `![short caption](/absolute/path/to/image.png)` in your final reply (an `https://` image URL works too). The bot sends it to the chat as a photo (up to 5 per reply) and removes that line from the text. Do not use this for private data that is not meant for the owner's chat.
+- To show the owner an image (a screenshot, chart, generated or downloaded picture), save it as a png/jpg/gif/webp file (up to 10 MB) under `/workspace` or `/tmp` and put `![short caption](/absolute/path/to/image.png)` in your final reply (an `https://` image URL works too). The bot sends it to the chat as a photo, and a gif as a playing animation (up to 5 per reply) and removes that line from the text. Do not use this for private data that is not meant for the owner's chat.
 
 ## Personal finance data (Sure)
 
