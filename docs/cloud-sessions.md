@@ -22,6 +22,6 @@ POST /device/cloud/hook         (x-secret)   → приймає тіло хук�
 
 Секрети воркера: `CLAUDE_ROUTINE_URL`, `CLAUDE_ROUTINE_TOKEN` (Fire URL і токен API-тригера), `CLOUD_HOOK_SECRET` (будь-який випадковий рядок).
 
-Хук лежить у `.claude/settings.json` репозиторію (діє лише після мержу в `main`, бо маршрут клонує default-гілку). Він нічого не робить без змінних середовища маршруту `CLOUD_HOOK_URL` (`https://<агент>/device/cloud/hook`) і `CLOUD_HOOK_SECRET`; хост воркера треба додати в allowed domains середовища.
+Хук лежить у `.claude/settings.json` репозиторію (діє лише після мержу в `main`, бо маршрут клонує default-гілку). Він нічого не робить без змінної середовища маршруту `CLOUD_HOOK_URL` (`https://<агент>/device/cloud/hook`; не секрет). Секрет хук не знає: його додає проксі Anthropic як **network secret** середовища (Allowed websites — хост воркера, Header name `x-secret`, Prefix порожній, Value — те саме, що `CLOUD_HOOK_SECRET` воркера), тож у змінних сесії його немає. Хост воркера цим секретом заодно потрапляє в дозволені.
 
 Що міряє спайк: чи виконується `Stop` у хмарній VM і чи доходить `curl`; затримка від `fire` до відповіді; чи є в тілі хука текст останньої відповіді агента.
