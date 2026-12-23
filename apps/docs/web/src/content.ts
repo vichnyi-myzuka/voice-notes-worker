@@ -43,7 +43,7 @@ export const how: { page: Page; title: string; subtitle: string; points: string[
     points: [
       "Шари interface → application → domain, інфраструктура реалізує порти. Ядро не знає про Telegram і Todoist, лише про порти.",
       "Модуль — тека з index.ts; зовні імпортують лише через нього, це перевіряє oxlint. Застосунки не залежать один від одного.",
-      "Зміни йдуть через PR і check, деплоїть GitHub Actions; секретів у коді немає.",
+      "Зміни йдуть через PR і check, деплоїть GitHub Actions; секретів у коді немає. Образи контейнерів (agent, firmware) збираються лише коли змінилась тека container/: дайджест кешується за хешем, а звичайний деплой воркера бере готові образи.",
     ],
   },
 ];

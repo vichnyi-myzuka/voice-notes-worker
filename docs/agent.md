@@ -152,3 +152,15 @@ npm run deploy
 Використовується лише **OpenCode V2**. Контейнер ставить `@opencode/cli` (версія зафіксована в Dockerfile, `OPENCODE_VERSION`), запускає `opencode serve --hostname 0.0.0.0 --port 4096` (веб-інтерфейс віддає сам сервер) і приймає basic auth з паролем `OPENCODE_PASSWORD`. Клієнт воркера працює з API V2: `GET /api/info` (готовність), `POST /api/session`, `POST /api/session/{id}/prompt`, `GET /api/session/active`, `POST /api/session/{id}/interrupt`; відповіді загорнуті в `{data}`. Варіант на SDK (`@opencode/sdk/workerd`) теж V2. V1 не підтримується.
 
 Перевірено локально в Docker (образ `apps/agent/container`, `-e OPENCODE_PASSWORD=…`): `/api/info`, створення сесії з `location.directory`, `prompt`, `session/active`, `interrupt` і історія відповідають клієнту воркера; без пароля API дає 401; веб-інтерфейс (`/`, статика `/_assets/*`, SSE `/api/event`) працює з basic auth, тож `opencode pair` для проксі не потрібен. Не перевірено: WebSocket/SSE саме через `getTcpPort().fetch` у Cloudflare, холодний старт і ціна `standard-1`.
+
+## Образи в CI
+
+Образи контейнерів (`agent` з `container/Dockerfile` і `firmware` з `container/firmware/Dockerfile`) не збираються при кожному деплої воркера. `apps/agent/scripts/images.sh`:
+
+- `hash <agent|firmware>`: хеш вмісту теки образу (для `agent` без `container/firmware/`); це ключ кешу GitHub Actions;
+- `build <agent|firmware> <файл>`: `wrangler containers build --push`, дайджест із реєстру Cloudflare пишеться в файл;
+- `pin <agent-файл> <firmware-файл>`: створює `wrangler.ci.toml` (ігнорується git), де `dockerfile` замінено на `image = "registry.cloudflare.com/<акаунт>/…@sha256:…"`.
+
+`deploy-app.yml` для агента рахує обидва хеші, шукає в кеші Actions (`actions/cache`, тека `.images/<образ>`) файл із дайджестом, збирає й пушить лише той образ, для якого кешу немає, потім `pin` і `wrangler deploy -c wrangler.ci.toml`. `wrangler containers build --push` після пушу видаляє локальний тег `<repo>:<хеш>` і лишає `registry.cloudflare.com/<акаунт>/<repo>:<хеш>`, тому дайджест `build` бере саме з нього (`RepoDigests`).
+
+Кеш Actions живе 7 днів без звернень і обмежений 10 ГБ; промах кешу лише означає повторну збірку, нічого не ламається. Перший деплой після впровадження збере обидва образи.
