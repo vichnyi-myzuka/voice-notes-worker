@@ -161,43 +161,6 @@ npm run deploy
 - `build <agent|firmware> <файл>`: `wrangler containers build --push`, дайджест із реєстру Cloudflare пишеться в файл;
 - `pin <agent-файл> <firmware-файл>`: створює `wrangler.ci.toml` (ігнорується git), де `dockerfile` замінено на `image = "registry.cloudflare.com/<акаунт>/…@sha256:…"`.
 
-Крок деплою агента в `deploy-app.yml` (змінити `.github/workflows` може лише власник; агентський токен не має права `workflows`) має бути таким, замість одного `npm run deploy`:
-
-```yaml
-      - id: hash-agent
-        if: inputs.app == 'agent'
-        run: echo "h=$(apps/agent/scripts/images.sh hash agent)" >> "$GITHUB_OUTPUT"
-      - id: hash-firmware
-        if: inputs.app == 'agent'
-        run: echo "h=$(apps/agent/scripts/images.sh hash firmware)" >> "$GITHUB_OUTPUT"
-      - id: cache-agent
-        if: inputs.app == 'agent'
-        uses: actions/cache@v4
-        with:
-          path: .images/agent
-          key: image-agent-${{ steps.hash-agent.outputs.h }}
-      - id: cache-firmware
-        if: inputs.app == 'agent'
-        uses: actions/cache@v4
-        with:
-          path: .images/firmware
-          key: image-firmware-${{ steps.hash-firmware.outputs.h }}
-      - if: inputs.app == 'agent' && steps.cache-agent.outputs.cache-hit != 'true'
-        run: apps/agent/scripts/images.sh build agent "$PWD/.images/agent"
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      - if: inputs.app == 'agent' && steps.cache-firmware.outputs.cache-hit != 'true'
-        run: apps/agent/scripts/images.sh build firmware "$PWD/.images/firmware"
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      - if: inputs.app == 'agent'
-        run: apps/agent/scripts/images.sh pin "$PWD/.images/agent" "$PWD/.images/firmware"
-      - run: npm run deploy -w apps/${{ inputs.app }} -- ${{ inputs.app == 'agent' && '-c wrangler.ci.toml' || '' }} --domain "${{ inputs.app }}.${{ secrets.BASE_DOMAIN }}"
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-```
+`deploy-app.yml` для агента рахує обидва хеші, шукає в кеші Actions (`actions/cache`, тека `.images/<образ>`) файл із дайджестом, збирає й пушить лише той образ, для якого кешу немає, потім `pin` і `wrangler deploy -c wrangler.ci.toml`. `wrangler containers build --push` після пушу видаляє локальний тег `<repo>:<хеш>` і лишає `registry.cloudflare.com/<акаунт>/<repo>:<хеш>`, тому дайджест `build` бере саме з нього (`RepoDigests`).
 
 Кеш Actions живе 7 днів без звернень і обмежений 10 ГБ; промах кешу лише означає повторну збірку, нічого не ламається. Перший деплой після впровадження збере обидва образи.

@@ -43,8 +43,11 @@ case "$cmd" in
 		repo="voice-notes-agent-$name"
 		tag="$repo:$(hash_of "$name")"
 		npx wrangler containers build "$dir" -t "$tag" --push
-		# після push docker знає дайджест у реєстрі Cloudflare
-		ref=$(docker image inspect "$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep '^registry.cloudflare.com/' | head -n1)
+		# wrangler після push видаляє локальний тег $tag і лишає лише registry.cloudflare.com/<акаунт>/$tag;
+		# у нього docker знає дайджест у реєстрі (той самий формат repo@sha256:…, що wrangler пише в деплой)
+		pushed=$(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep "^registry\.cloudflare\.com/[^/]*/$tag\$" | head -n1 || true)
+		[ -n "$pushed" ] || { echo "після push не знайдено локального тегу registry.cloudflare.com/*/$tag" >&2; exit 1; }
+		ref=$(docker image inspect "$pushed" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep "^${pushed%:*}@sha256:" | head -n1 || true)
 		[ -n "$ref" ] || { echo "не вдалося дізнатися дайджест $tag" >&2; exit 1; }
 		mkdir -p "$(dirname "$out")"
 		printf '%s\n' "$ref" > "$out"
