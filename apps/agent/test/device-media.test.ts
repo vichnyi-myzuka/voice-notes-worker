@@ -17,6 +17,23 @@ const frame = (w: number, h: number, gray: (x: number, y: number) => number, del
 	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data.set([gray(x, y), gray(x, y), gray(x, y), 255], (y * w + x) * 4);
 	return { width: w, height: h, data, delay };
 };
+// Розбір тіла: кадри PBM P4 без роздільників. lit(x,y): світиться піксель з нулем (1 = чорний).
+function parse(body: Uint8Array) {
+	const frames: { delay?: number; loop: boolean; header: string; px: Uint8Array; lit: (x: number, y: number) => boolean }[] = [];
+	let at = 0;
+	while (at < body.length) {
+		// Заголовок: рядки до розмірів `128 64`.
+		let end = at;
+		while (!/^\d+ \d+$/.test(String.fromCharCode(...body.subarray(end, body.indexOf(10, end))))) end = body.indexOf(10, end) + 1;
+		end = body.indexOf(10, end) + 1;
+		const header = new TextDecoder().decode(body.subarray(at, end));
+		const px = body.subarray(end, end + FRAME_BYTES);
+		if (px.length !== FRAME_BYTES) throw new Error("truncated");
+		frames.push({ header, delay: Number(/# delay=(\d+)/.exec(header)?.[1]), loop: /# loop/.test(header), px, lit: (x, y) => ((px[y * 16 + (x >> 3)] >> (7 - (x & 7))) & 1) === 0 });
+		at = end + FRAME_BYTES;
+	}
+	return frames;
+}
 const bit = (bits: Uint8Array, x: number, y: number) => (bits[y * 16 + (x >> 3)] >> (7 - (x & 7))) & 1;
 
 // PNG (8 біт RGBA, без фільтрів): CRC не перевіряється декодером.
@@ -66,26 +83,27 @@ function gif(frames: { pixels: number[]; delay: number }[]): Uint8Array {
 	return Uint8Array.from(out);
 }
 
-describe("RMV1", () => {
-	it("заголовок, довжина рівно 6 + кадри*(2+1024), затримки LE і не менше 40 мс", () => {
+describe("PBM P4", () => {
+	it("кадри P4 128x64 підряд, затримка в коментарі (мін. 40 мс), # loop у першому кадрі", () => {
 		const body = encodeMedia([frame(128, 64, () => 0, 10), frame(128, 64, () => 255, 70000)], true);
-		expect(body).toHaveLength(6 + 2 * (2 + FRAME_BYTES));
-		expect([...body.subarray(0, 4)]).toEqual([0x52, 0x4d, 0x56, 0x31]);
-		expect([body[4], body[5]]).toEqual([2, 1]);
-		const view = new DataView(body.buffer);
-		expect(view.getUint16(6, true)).toBe(40);
-		expect(view.getUint16(6 + 2 + FRAME_BYTES, true)).toBe(0xffff);
-		expect(encodeMedia([frame(128, 64, () => 0)], false)[5]).toBe(0);
+		const frames = parse(body);
+		expect(frames).toHaveLength(2);
+		expect(frames[0].header).toBe("P4\n# delay=40\n# loop\n128 64\n");
+		expect(frames[1].header).toBe("P4\n# delay=65535\n128 64\n");
+		expect(body).toHaveLength(frames.reduce((n, f) => n + f.header.length + FRAME_BYTES, 0));
+		expect(parse(encodeMedia([frame(128, 64, () => 0)], false))[0].loop).toBe(false);
+	});
+
+	it("орієнтація бітів: світиться нуль, тло — одиниці (чорний екран = 0xFF, білий = 0x00)", () => {
+		const [dark, white] = parse(encodeMedia([frame(128, 64, () => 0), frame(128, 64, () => 255)], false));
+		expect(dark.px.every((v) => v === 0xff)).toBe(true);
+		expect(white.px.every((v) => v === 0)).toBe(true);
 	});
 
 	it("не більше 40 кадрів: проріджує зі збереженням загальної тривалості", () => {
-		const body = encodeMedia(Array.from({ length: 100 }, () => frame(128, 64, () => 0, 50)), true);
-		expect(body[4]).toBe(FRAMES_MAX);
-		expect(body).toHaveLength(6 + FRAMES_MAX * (2 + FRAME_BYTES));
-		const view = new DataView(body.buffer);
-		let total = 0;
-		for (let k = 0; k < FRAMES_MAX; k++) total += view.getUint16(6 + k * (2 + FRAME_BYTES), true);
-		expect(total).toBe(5000);
+		const frames = parse(encodeMedia(Array.from({ length: 100 }, () => frame(128, 64, () => 0, 50)), true));
+		expect(frames).toHaveLength(FRAMES_MAX);
+		expect(frames.reduce((n, f) => n + f.delay!, 0)).toBe(5000);
 		expect(() => encodeMedia([], false)).toThrow();
 	});
 
@@ -129,19 +147,18 @@ describe("декодери й toMedia", () => {
 	it("toMedia: PNG 128x64 чорно-білий повертається біт у біт, один кадр без циклу", async () => {
 		const src = frame(128, 64, (x, y) => ((x * 7 + y) % 5 === 0 ? 255 : 0));
 		const body = (await toMedia(png(src)))!;
-		expect(body).toHaveLength(6 + 2 + FRAME_BYTES);
-		expect([body[4], body[5]]).toEqual([1, 0]);
-		const bits = body.subarray(8);
-		for (const [x, y] of [[0, 0], [7, 0], [3, 1], [127, 63], [64, 32]]) expect(bit(bits, x, y)).toBe((x * 7 + y) % 5 === 0 ? 1 : 0);
+		const [f] = parse(body);
+		expect(f.loop).toBe(false);
+		for (const [x, y] of [[0, 0], [7, 0], [3, 1], [127, 63], [64, 32]]) expect(f.lit(x, y)).toBe((x * 7 + y) % 5 === 0);
 	});
 
 	it("toMedia: JPEG масштабується й дізериться", async () => {
 		const white = frame(100, 100, () => 255);
 		const jpg = encodeJpeg({ data: Buffer.from(white.data), width: 100, height: 100 }, 90).data;
 		const body = (await toMedia(jpg))!;
-		expect(body).toHaveLength(6 + 2 + FRAME_BYTES);
-		expect(bit(body.subarray(8), 64, 32)).toBe(1);
-		expect(bit(body.subarray(8), 10, 32)).toBe(0); // 100x100 → 64x64 по центру, ліве поле чорне
+		const [f] = parse(body);
+		expect(f.lit(64, 32)).toBe(true);
+		expect(f.lit(10, 32)).toBe(false); // 100x100 → 64x64 по центру, ліве поле чорне
 	});
 
 	it("GIF: кадри, затримки (мін. 40 мс), цикл", async () => {
@@ -154,9 +171,9 @@ describe("декодери й toMedia", () => {
 		expect(frames[0].data[0]).toBe(255);
 		expect(frames[1].data[0]).toBe(0);
 		const body = (await toMedia(g))!;
-		expect([body[4], body[5]]).toEqual([2, 1]);
-		expect(new DataView(body.buffer).getUint16(6, true)).toBe(40);
-		expect(new DataView(body.buffer).getUint16(6 + 2 + FRAME_BYTES, true)).toBe(250);
+		const out = parse(body);
+		expect(out.map((f) => f.delay)).toEqual([40, 250]);
+		expect(out.map((f) => f.loop)).toEqual([true, false]);
 	});
 
 	it("сміття й WebP: undefined", async () => {
@@ -176,14 +193,14 @@ describe("Device: media з відповіді агента", () => {
 		return { device, store, oc, readImage };
 	}
 
-	it("![..](/шлях.png) у відповіді дає media; тіло — RMV1, прив'язане до rev", async () => {
+	it("![..](/шлях.png) у відповіді дає media; тіло — PBM, прив'язане до rev", async () => {
 		const { device, readImage } = await setup("Ось екран\n![Екран](/tmp/shot.png)", { "/tmp/shot.png": shot });
 		const reply = await device.deviceReply("sess-aaaa");
 		expect(reply?.media).toBe(true);
 		const body = (await device.deviceMedia("sess-aaaa"))!;
-		expect(body).toHaveLength(6 + 2 + FRAME_BYTES);
-		expect(bit(body.subarray(8), 10, 10)).toBe(1);
-		expect(bit(body.subarray(8), 100, 10)).toBe(0);
+		const [f] = parse(body);
+		expect(f.lit(10, 10)).toBe(true);
+		expect(f.lit(100, 10)).toBe(false);
 		await device.deviceReply("sess-aaaa"); // без змін: файл удруге не читається
 		expect(readImage).toHaveBeenCalledTimes(1);
 	});

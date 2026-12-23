@@ -10,7 +10,7 @@ import type { DeviceEnv } from "../../env";
 //
 //   GET  /device/sessions                          → перший рядок кількість, далі `id<TAB>стан<TAB>назва`
 //   GET  /device/sessions/<id>[?since=<rev>]       → `rev<TAB>стан[<TAB>media]`, далі текст останньої відповіді агента (без тіла, якщо since = rev)
-//   GET  /device/sessions/<id>/media               → бінарне тіло RMV1 (картинка чи GIF 128x64 з відповіді) | 404
+//   GET  /device/sessions/<id>/media               → бінарне тіло PBM (P4) (картинка чи GIF 128x64 з відповіді) | 404
 //   POST /device/sessions/<id>/reply?based_on=<rev> → multipart з полем audio: 200 ok | 409 stale | 422 порожньо | 404
 //   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 404 невідома чи вже видалена
 export const DEVICE_PATH = "/device";

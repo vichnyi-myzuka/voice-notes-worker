@@ -1,4 +1,4 @@
-import type { Rgba } from "./rmv1";
+import type { Rgba } from "./pbm";
 
 // PNG без черезрядковості (Adam7): усі типи кольору й глибини, tRNS для палітри. Розпакування — DecompressionStream (є і в workerd, і в Node).
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];

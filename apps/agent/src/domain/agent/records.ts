@@ -17,7 +17,7 @@ export type Watch = WatchTarget & { ocId: string; since: number; seenBusy: boole
 export type Tracked = { ocId: string; at?: number; repo?: string; folder?: string; model?: string; post?: { postId: number; header: string; parts?: HeaderParts; chatId?: number; url?: string; threadId?: number; title?: string } } & McpFlags;
 
 // Остання відповідь агента в сесії для диктофона: rev росте щоразу, коли змінився текст (чи повідомлення), key — id повідомлення OpenCode.
-// media: тіло RMV1 (картинка чи GIF з відповіді, уже зведені до 128x64) і source — шлях файлу, з якого його зроблено; живуть і зникають разом із rev.
+// media: тіло PBM (P4) (картинка чи GIF з відповіді, уже зведені до 128x64) і source — шлях файлу, з якого його зроблено; живуть і зникають разом із rev.
 export type DeviceReplyRecord = { rev: number; key: string; text: string; media?: Uint8Array; source?: string };
 
 // Сесія впала на лімітах Claude: чекаємо їх скидання, щоб написати в чат (лише для тих, хто справді впертися в ліміт).

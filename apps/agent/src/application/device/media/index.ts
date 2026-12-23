@@ -1,12 +1,12 @@
 import { decode as decodeJpeg } from "jpeg-js";
 import { decodeGif, isGif } from "./gif";
 import { decodePng, isPng } from "./png";
-import { encodeMedia, type Rgba } from "./rmv1";
+import { encodeMedia, type Rgba } from "./pbm";
 
-export { DELAY_MIN_MS, FLAG_LOOP, FRAMES_MAX, FRAME_BYTES, HEIGHT, WIDTH, encodeMedia, toBits, type Rgba } from "./rmv1";
+export { DELAY_MIN_MS, FRAMES_MAX, FRAME_BYTES, HEIGHT, WIDTH, encodeMedia, toBits, type Rgba } from "./pbm";
 export { decodeGif, decodePng };
 
-// Картинка (PNG/JPEG) чи GIF → тіло RMV1 для диктофона. undefined — формат не підтримано чи файл пошкоджено
+// Картинка (PNG/JPEG) чи GIF → тіло PBM P4 для диктофона. undefined — формат не підтримано чи файл пошкоджено
 // (WebP не декодуємо). GIF крутиться по колу, якщо кадрів більше одного; картинка — один кадр без циклу.
 export async function toMedia(bytes: Uint8Array): Promise<Uint8Array | undefined> {
 	try {

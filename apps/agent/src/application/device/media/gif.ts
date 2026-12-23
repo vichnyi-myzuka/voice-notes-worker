@@ -1,4 +1,4 @@
-import type { Rgba } from "./rmv1";
+import type { Rgba } from "./pbm";
 
 // GIF (87a/89a): повні кадри (з урахуванням позиції, прозорості й disposal), затримки з Graphic Control Extension.
 const PIXELS_MAX = 4_000_000;

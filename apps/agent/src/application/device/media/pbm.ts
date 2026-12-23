@@ -1,7 +1,5 @@
-// Формат RMV1 для OLED диктофона (прошивка: recorder/logic/src/media.rs): картинка чи GIF як 1-бітні кадри 128x64.
-//   заголовок 6 байтів: `RMV1`, кількість кадрів (u8, 1..=40), прапорці (u8; біт 0 = крутити по колу);
-//   на кожен кадр: затримка після кадру в мс (u16 LE) і 1024 байти пікселів (16 байтів у рядку, старший біт зліва, 1 = світиться).
-// Довжина тіла рівно 6 + кадри * (2 + 1024), інакше прошивка відкидає.
+// Формат для OLED диктофона (прошивка: recorder/logic/src/media.rs): картинка чи GIF як PBM `P4` 128x64 (кілька підряд — анімація).
+// Прошивка відкидає все, що не збігається з форматом точно (розмір, довжина, понад 40 кадрів, неправильний `# delay=`).
 
 export const WIDTH = 128;
 export const HEIGHT = 64;
@@ -9,7 +7,6 @@ export const FRAME_BYTES = (WIDTH / 8) * HEIGHT; // 1024
 export const FRAMES_MAX = 40;
 export const DELAY_MIN_MS = 40;
 export const DELAY_MAX_MS = 0xffff;
-export const FLAG_LOOP = 1;
 
 // Декодований кадр: RGBA (4 байти на піксель) і затримка після нього.
 export type Rgba = { width: number; height: number; data: Uint8Array; delay: number };
@@ -90,18 +87,24 @@ export function thin(frames: Rgba[]): Rgba[] {
 	return out;
 }
 
-// Тіло RMV1 з кадрів (1..n; більше FRAMES_MAX проріджується). loop: чи крутити по колу (інакше стоп на останньому кадрі).
+// Тіло для диктофона: послідовність PBM `P4` 128x64 без роздільників (1..FRAMES_MAX кадрів; більше проріджується).
+// Кадр: `P4\n# delay=<мс>\n[# loop\n]128 64\n` і 1024 байти. Як у PBM, 1 = чорний: світиться піксель з нулем, тож біти
+// інвертуються відносно toBits (там 1 = світиться). `# loop` лише в першому кадрі: крутити по колу, інакше стоп на останньому.
 export function encodeMedia(frames: Rgba[], loop: boolean): Uint8Array {
 	if (frames.length === 0) throw new Error("no frames");
 	const used = thin(frames);
-	const out = new Uint8Array(6 + used.length * (2 + FRAME_BYTES));
-	out.set([0x52, 0x4d, 0x56, 0x31, used.length, loop ? FLAG_LOOP : 0]); // "RMV1"
-	const view = new DataView(out.buffer);
-	let at = 6;
-	for (const frame of used) {
-		view.setUint16(at, Math.min(DELAY_MAX_MS, Math.max(DELAY_MIN_MS, Math.round(frame.delay))), true);
-		out.set(toBits(frame), at + 2);
-		at += 2 + FRAME_BYTES;
-	}
+	const enc = new TextEncoder();
+	const parts = used.map((frame, i) => {
+		const delay = Math.min(DELAY_MAX_MS, Math.max(DELAY_MIN_MS, Math.round(frame.delay)));
+		const head = enc.encode(`P4\n# delay=${delay}\n${loop && i === 0 ? "# loop\n" : ""}${WIDTH} ${HEIGHT}\n`);
+		const out = new Uint8Array(head.length + FRAME_BYTES);
+		out.set(head);
+		const bits = toBits(frame);
+		for (let k = 0; k < FRAME_BYTES; k++) out[head.length + k] = ~bits[k] & 0xff;
+		return out;
+	});
+	const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+	let at = 0;
+	for (const part of parts) (out.set(part, at), (at += part.length));
 	return out;
 }

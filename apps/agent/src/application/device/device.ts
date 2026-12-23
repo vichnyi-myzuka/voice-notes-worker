@@ -33,7 +33,7 @@ export class Device implements DevicePort {
 		return tracked && this.read(id, tracked);
 	}
 
-	// Тіло RMV1 лише для поточної відповіді: запис media зберігається в reply:<id> разом із rev, тож стара картинка не живе довше за свою відповідь.
+	// Тіло PBM (P4) лише для поточної відповіді: запис media зберігається в reply:<id> разом із rev, тож стара картинка не живе довше за свою відповідь.
 	async deviceMedia(id: string): Promise<Uint8Array | undefined> {
 		return (await this.deps.store.reply(id))?.media;
 	}
@@ -75,7 +75,7 @@ export class Device implements DevicePort {
 		return { rev, status, text: last.text, media: !!picture.media };
 	}
 
-	// Картинка для диктофона: перше `![підпис](/шлях.png)` у відповіді, файл з контейнера зводиться до RMV1. Той самий шлях, що вже
+	// Картинка для диктофона: перше `![підпис](/шлях.png)` у відповіді, файл з контейнера зводиться до PBM (P4). Той самий шлях, що вже
 	// оброблено в попередньому записі, не читаємо вдруге (текст відповіді росте, поки агент пише). Недоступний чи непідтримуваний файл — без media.
 	private async picture(text: string, previous: DeviceReplyRecord | undefined): Promise<{ media?: Uint8Array; source?: string }> {
 		const source = extractImages(text).images.find((image) => !/^https:/i.test(image.source))?.source;

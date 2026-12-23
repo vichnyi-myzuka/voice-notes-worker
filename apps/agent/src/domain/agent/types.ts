@@ -155,7 +155,7 @@ export type Device = {
 	deviceSessions(): Promise<DeviceSession[]>;
 	// undefined — сесії немає. Для сесії зі сплячим контейнером — останній відомий текст зі сховища (rev 0 і порожньо, якщо його нема).
 	deviceReply(id: string): Promise<DeviceReply | undefined>;
-	// Тіло RMV1 до поточної відповіді; undefined — сесії чи картинки немає (картинка іншої, старішої відповіді не віддається).
+	// Тіло PBM (P4) до поточної відповіді; undefined — сесії чи картинки немає (картинка іншої, старішої відповіді не віддається).
 	deviceMedia(id: string): Promise<Uint8Array | undefined>;
 	// Передає text у сесію як уточнення (як resume), але лише якщо rev відповіді досі дорівнює basedOn; перевірка й постановка
 	// в чергу йдуть без переривань усередині Durable Object. stale — агент написав нове, у сесію нічого не передано.
