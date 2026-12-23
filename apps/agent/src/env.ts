@@ -74,7 +74,8 @@ export interface PublishEnv {
 // MCP-сервіси власника (див. MCP_SERVICES у domain/agent/mcp.ts)
 export interface McpEnv {
 	// MCP-сервер Sure (`https://<host>/mcp`): адреса, Bearer-токен (MCP_API_TOKEN у Sure) і Service Token Cloudflare Access для тунелю.
-	// Без адреси й токена MCP не підключається. Токен і Service Token йдуть у контейнер.
+	// Без адреси й токена MCP не підключається. Токен і Service Token йдуть у контейнер, а для хмарних сесій їх підставляє проксі
+	// /device/cloud/mcp/sure (interface/cloud/mcp.ts), у сесію вони не потрапляють.
 	SURE_MCP_URL?: string;
 	SURE_MCP_TOKEN?: string;
 	SURE_ACCESS_CLIENT_ID?: string;

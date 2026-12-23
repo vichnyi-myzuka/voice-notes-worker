@@ -1,0 +1,14 @@
+{
+  "name": "voice-notes",
+  "description": "Плагіни власника для хмарних сесій Claude Code (агенти voice-notes-worker)",
+  "owner": {
+    "name": "vichnyi-myzuka"
+  },
+  "plugins": [
+    {
+      "name": "agent",
+      "source": "./plugins/agent",
+      "description": "Інструкції агента, скіли робочого процесу, хук Stop на воркер, запобіжник від мержу, MCP Sure через воркер"
+    }
+  ]
+}
