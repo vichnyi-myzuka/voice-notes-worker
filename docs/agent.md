@@ -152,3 +152,52 @@ npm run deploy
 Використовується лише **OpenCode V2**. Контейнер ставить `@opencode/cli` (версія зафіксована в Dockerfile, `OPENCODE_VERSION`), запускає `opencode serve --hostname 0.0.0.0 --port 4096` (веб-інтерфейс віддає сам сервер) і приймає basic auth з паролем `OPENCODE_PASSWORD`. Клієнт воркера працює з API V2: `GET /api/info` (готовність), `POST /api/session`, `POST /api/session/{id}/prompt`, `GET /api/session/active`, `POST /api/session/{id}/interrupt`; відповіді загорнуті в `{data}`. Варіант на SDK (`@opencode/sdk/workerd`) теж V2. V1 не підтримується.
 
 Перевірено локально в Docker (образ `apps/agent/container`, `-e OPENCODE_PASSWORD=…`): `/api/info`, створення сесії з `location.directory`, `prompt`, `session/active`, `interrupt` і історія відповідають клієнту воркера; без пароля API дає 401; веб-інтерфейс (`/`, статика `/_assets/*`, SSE `/api/event`) працює з basic auth, тож `opencode pair` для проксі не потрібен. Не перевірено: WebSocket/SSE саме через `getTcpPort().fetch` у Cloudflare, холодний старт і ціна `standard-1`.
+
+## Образи в CI
+
+Образи контейнерів (`agent` з `container/Dockerfile` і `firmware` з `container/firmware/Dockerfile`) не збираються при кожному деплої воркера. `apps/agent/scripts/images.sh`:
+
+- `hash <agent|firmware>`: хеш вмісту теки образу (для `agent` без `container/firmware/`); це ключ кешу GitHub Actions;
+- `build <agent|firmware> <файл>`: `wrangler containers build --push`, дайджест із реєстру Cloudflare пишеться в файл;
+- `pin <agent-файл> <firmware-файл>`: створює `wrangler.ci.toml` (ігнорується git), де `dockerfile` замінено на `image = "registry.cloudflare.com/<акаунт>/…@sha256:…"`.
+
+Крок деплою агента в `deploy-app.yml` (змінити `.github/workflows` може лише власник; агентський токен не має права `workflows`) має бути таким, замість одного `npm run deploy`:
+
+```yaml
+      - id: hash-agent
+        if: inputs.app == 'agent'
+        run: echo "h=$(apps/agent/scripts/images.sh hash agent)" >> "$GITHUB_OUTPUT"
+      - id: hash-firmware
+        if: inputs.app == 'agent'
+        run: echo "h=$(apps/agent/scripts/images.sh hash firmware)" >> "$GITHUB_OUTPUT"
+      - id: cache-agent
+        if: inputs.app == 'agent'
+        uses: actions/cache@v4
+        with:
+          path: .images/agent
+          key: image-agent-${{ steps.hash-agent.outputs.h }}
+      - id: cache-firmware
+        if: inputs.app == 'agent'
+        uses: actions/cache@v4
+        with:
+          path: .images/firmware
+          key: image-firmware-${{ steps.hash-firmware.outputs.h }}
+      - if: inputs.app == 'agent' && steps.cache-agent.outputs.cache-hit != 'true'
+        run: apps/agent/scripts/images.sh build agent "$PWD/.images/agent"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - if: inputs.app == 'agent' && steps.cache-firmware.outputs.cache-hit != 'true'
+        run: apps/agent/scripts/images.sh build firmware "$PWD/.images/firmware"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - if: inputs.app == 'agent'
+        run: apps/agent/scripts/images.sh pin "$PWD/.images/agent" "$PWD/.images/firmware"
+      - run: npm run deploy -w apps/${{ inputs.app }} -- ${{ inputs.app == 'agent' && '-c wrangler.ci.toml' || '' }} --domain "${{ inputs.app }}.${{ secrets.BASE_DOMAIN }}"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+```
+
+Кеш Actions живе 7 днів без звернень і обмежений 10 ГБ; промах кешу лише означає повторну збірку, нічого не ламається. Перший деплой після впровадження збере обидва образи.
