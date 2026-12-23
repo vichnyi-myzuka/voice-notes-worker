@@ -93,6 +93,20 @@ describe("HTTP /device/*", () => {
 		return { ...t, deps: { agent: t.agent, llm: llm(spoken) } };
 	}
 
+	it("DELETE видаляє сесію (agent.remove), повтор і невідома — 404, чужі методи — 405", async () => {
+		const { deps, sessions } = await setup();
+		const del = (path: string, h: HeadersInit = headers) => new Request(`https://agent.example/device${path}`, { method: "DELETE", headers: h });
+		expect((await handleDevice(del("/sessions/sess-aaaa", {}), env, deps)).status).toBe(403);
+		expect(sessions.has("sess-aaaa")).toBe(true);
+		const res = await handleDevice(del("/sessions/sess-aaaa"), env, deps);
+		expect([res.status, await res.text()]).toEqual([200, "ok"]);
+		expect(sessions.has("sess-aaaa")).toBe(false);
+		expect((await handleDevice(del("/sessions/sess-aaaa"), env, deps)).status).toBe(404);
+		expect((await handleDevice(del("/sessions/BAD"), env, deps)).status).toBe(404);
+		expect((await handleDevice(del("/sessions"), env, deps)).status).toBe(405);
+		expect((await handleDevice(new Request("https://agent.example/device/sessions/sess-aaaa", { method: "PUT", headers }), env, deps)).status).toBe(405);
+	});
+
 	it("без секрету в env 503, без заголовка чи з чужим 403", async () => {
 		const { deps } = await setup();
 		expect((await handleDevice(get("/sessions"), {} as Env, deps)).status).toBe(503);
