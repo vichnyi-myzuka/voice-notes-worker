@@ -3,7 +3,7 @@
 // Токени живуть лише в сховищі Durable Object і назовні (у відповіді API воркера) не віддаються.
 import type { AgentStatus, CloudAsk } from "../../domain/agent";
 import { coordinatorId, lastPost, projectName, type ProjectEvent, type ProjectPost } from "./projects";
-import { advance, cardMessage, cardNote, cardRequestId, threadIds, type ThreadLog } from "./threads";
+import { advance, cardMessage, cardNote, cardRequestId, newest, threadIds, threadNotes, type Mark, type ThreadLog, type ThreadNotes } from "./threads";
 
 // Константи CLI (`claude`): клієнт OAuth, сторінка входу claude.ai, обмін і оновлення токена, сторінка з кодом для ручного вставлення
 export const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -39,6 +39,7 @@ const randomB64 = (n: number) => b64url(crypto.getRandomValues(new Uint8Array(n)
 export class ClaudeAccount {
 	#refreshing: Promise<Tokens> | undefined;
 	#threads = new Map<string, { at: number; threads: ThreadState[]; loading?: Promise<ThreadState[]> }>();
+	#rechecked = new Map<string, number>();
 
 	constructor(
 		private readonly storage: Storage,
@@ -285,6 +286,7 @@ export class ClaudeAccount {
 		await this.storage.delete(`post:${id}`);
 		for (const thread of await this.#threadIds(id)) await this.storage.delete(`thread:${thread}`);
 		await this.storage.delete(`threads:${id}`);
+		await this.storage.delete(`notes:${id}`);
 		this.#threads.delete(id);
 	}
 
@@ -295,7 +297,7 @@ export class ClaudeAccount {
 	}
 
 	// Події чату проєкту дають і останнє повідомлення, і id гілок; давніші за 100 подій беремо зі збереженого
-	async #readProject(id: string): Promise<{ post?: ProjectPost; threads: string[] }> {
+	async #readProject(id: string): Promise<{ post?: ProjectPost; threads: string[]; marks: Map<string, Mark> }> {
 		const events = await this.#recent<ProjectEvent>(id);
 		const [savedPost, savedIds] = [await this.storage.get<ProjectPost>(`post:${id}`), await this.#threadIds(id)];
 		const fresh = lastPost(events);
@@ -303,14 +305,17 @@ export class ClaudeAccount {
 		if (post && post !== savedPost) await this.storage.put(`post:${id}`, post);
 		const threads = [...new Set([...threadIds(events, id), ...savedIds])].slice(0, THREADS_KEPT);
 		if (threads.join() !== savedIds.join()) await this.storage.put(`threads:${id}`, threads);
-		return { post, threads };
+		const savedNotes = await this.storage.get<ThreadNotes>(`notes:${id}`);
+		const notes = Object.fromEntries(Object.entries(threadNotes(events, savedNotes)).filter(([, n]) => !n.id || threads.includes(n.id)).slice(-NOTES_KEPT));
+		if (JSON.stringify(notes) !== JSON.stringify(savedNotes ?? {})) await this.storage.put(`notes:${id}`, notes);
+		return { post, threads, marks: new Map(Object.values(notes).flatMap((n) => (n.id && n.mark ? [[n.id, n.mark] as const] : []))) };
 	}
 
 	async #threadIds(project: string): Promise<string[]> {
 		return (await this.storage.get<string[]>(`threads:${project}`)) ?? [];
 	}
 
-	// Гілки проєкту без архівованих. cached: досить недавнього знімка (стан проєкту в переліку), а свіжий береться у фоні,
+	// Гілки проєкту без архівованих і завершених. cached: досить недавнього знімка (стан проєкту в переліку), а свіжий береться у фоні,
 	// щоб список проєктів не чекав на всі гілки.
 	async threads(project: string, cached = false): Promise<ThreadState[]> {
 		const known = this.#threads.get(project);
@@ -330,9 +335,13 @@ export class ClaudeAccount {
 
 	async #loadThreads(project: string): Promise<ThreadState[]> {
 		try {
-			const { threads: ids } = await this.#readProject(project);
-			const read = await Promise.all(ids.slice(0, THREADS_SHOWN).map((id) => this.#readThread(id, false).catch((err: unknown) => void console.error(`thread ${id}:`, err))));
-			const threads = read.filter((t): t is ThreadState => !!t && t.state.status !== "archived");
+			const { threads: ids, marks } = await this.#readProject(project);
+			const resolved = new Set<string>();
+			for (const id of ids) if (newest(marks.get(id), (await this.storage.get<SavedThread>(`thread:${id}`))?.mark)?.resolved) resolved.add(id);
+			this.#recheck(project, [...resolved]);
+			const shown = ids.filter((id) => !resolved.has(id)).slice(0, THREADS_SHOWN);
+			const read = await Promise.all(shown.map((id) => this.#readThread(id, false).catch((err: unknown) => void console.error(`thread ${id}:`, err))));
+			const threads = read.filter((t, i): t is ThreadState => !!t && t.state.status !== "archived" && !newest(marks.get(shown[i]), t.log.mark)?.resolved);
 			this.#threads.set(project, { at: this.now(), threads });
 			return threads;
 		} catch (err) {
@@ -343,6 +352,14 @@ export class ClaudeAccount {
 		}
 	}
 
+	// Завершену гілку людина відкриває знову повідомленням, а його видно лише в подіях самої гілки. Дивимось у фоні, щоб перелік не чекав:
+	// відкрита гілка з'явиться в наступному знімку.
+	#recheck(project: string, resolved: string[]): void {
+		if (this.now() - (this.#rechecked.get(project) ?? 0) < RECHECK_MS) return;
+		this.#rechecked.set(project, this.now());
+		for (const id of resolved.slice(0, THREADS_SHOWN)) this.#readThread(id, false, true).catch((err) => console.error(`thread ${id}:`, err));
+	}
+
 	// undefined — це не гілка доданого проєкту
 	async thread(id: string): Promise<ThreadState | undefined> {
 		for (const p of await this.savedProjects()) if ((await this.#threadIds(p.id)).includes(id)) return this.#readThread(id, true);
@@ -350,16 +367,17 @@ export class ClaudeAccount {
 	}
 
 	// Події читаємо для відкритої гілки (fresh) або коли в ній щось сталося відтоді; поки гілка працює, для списку досить збереженого
-	async #readThread(id: string, fresh: boolean): Promise<ThreadState> {
+	// чи завершена вона (resolved): там перше ж повідомлення людини її відкриває
+	async #readThread(id: string, fresh: boolean, resolved = false): Promise<ThreadState> {
 		const [state, saved] = await Promise.all([this.#state(id), this.storage.get<SavedThread>(`thread:${id}`)]);
 		let log: SavedThread = saved ?? { seq: 0, requests: [] };
-		if (fresh || (agentStatus(state) !== "working" && (!saved || saved.at !== state.lastEventAt))) {
+		if (fresh || ((resolved || agentStatus(state) !== "working") && (!saved || saved.at !== state.lastEventAt))) {
 			const events = await this.#recent<ProjectEvent & RequestEvent>(id);
 			log = { ...advance(saved, events), at: state.lastEventAt, requests: openRequests(events) };
 			if (JSON.stringify(log) !== JSON.stringify(saved)) await this.storage.put(`thread:${id}`, log);
 		}
 		const requiresAction = state.bucket === "blocked" && !hasRequest(state) ? log.requests : state.requiresAction;
-		return { state: await this.#withAnswers(id, { ...state, id: state.id ?? id, requiresAction }), log: { seq: log.seq, post: log.post, card: log.card } };
+		return { state: await this.#withAnswers(id, { ...state, id: state.id ?? id, requiresAction }), log: { seq: log.seq, post: log.post, card: log.card, mark: log.mark } };
 	}
 
 	// Відповідь на картку рішення гілки: номер варіанта, слова чи undefined (пропустити). Натиснути картку через API не можна, тож текст іде в гілку, а закриває картку сам Claude.
@@ -412,6 +430,9 @@ export class ClaudeAccount {
 // скільки перелік проєктів чекає на перший знімок
 const THREADS_KEPT = 40;
 const THREADS_SHOWN = 12;
+const NOTES_KEPT = 80;
+// Як часто дивитись, чи не відкрили завершену гілку знову
+const RECHECK_MS = 20_000;
 const THREADS_FRESH_MS = 10_000;
 const THREADS_STALE_MS = 60_000;
 const THREADS_WAIT_MS = 1_000;

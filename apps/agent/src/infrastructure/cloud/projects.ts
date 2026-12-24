@@ -13,7 +13,7 @@ export function coordinatorId(pasted: string): string | undefined {
 }
 
 type Block = { type?: string; name?: string; input?: Record<string, unknown> };
-export type ProjectEvent = { sequence_num?: string | number; payload?: { type?: string; message?: { content?: unknown } } };
+export type ProjectEvent = { sequence_num?: string | number; created_at?: string; payload?: { type?: string; timestamp?: string; message?: { content?: unknown } } };
 export type ProjectPost = { rev: number; text: string };
 
 // Що з виклику інструмента видно в чаті проєкту. Звичайний текст сесії координатора в чат не потрапляє.

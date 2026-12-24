@@ -70,7 +70,7 @@ export class CloudDevice implements DevicePort {
 		);
 	}
 
-	// Чат проєкту і його гілки, кожне лише зі своїм станом: спершу ті, що питають, далі свіжіші, завершені внизу
+	// Чат проєкту і його гілки, кожне лише зі своїм станом: спершу ті, що питають, далі свіжіші, внизу ті, де роботу зроблено (позначених завершеними тут уже нема)
 	async deviceThreads(deviceId: string): Promise<DeviceSession[] | undefined> {
 		const id = fromDeviceId(deviceId);
 		if (!id || !(await this.isProject(id))) return undefined;
