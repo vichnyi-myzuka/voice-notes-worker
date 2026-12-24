@@ -78,7 +78,7 @@ POST /api/cloud/login  (code)        → обмін коду на токени; 
 GET  /api/cloud/auth                 → стан: scope, організація, строки access- і refresh-токена, журнал оновлень (rotated, строки)
 POST /api/cloud/auth/refresh         → примусове оновлення (перевірка, чи ротується refresh-токен і чи продовжується строк)
 POST /api/cloud/auth/logout          → забути вхід
-POST /api/cloud/sessions  JSON {text, repo: "owner/name", branch?, model?, environmentId?, env?, mcpServers?, connectors?}
+POST /api/cloud/sessions  JSON {text, repo: "owner/name", branch?, model?, environmentId?, env?, mcpServers?}
                                      → нова сесія (середовище — перше активне хмарне); у текст дописується cloud-ref, запуск іде в журнал
 POST /api/cloud/sessions/<id>/send?text=                              → дописати
 GET  /api/cloud/sessions/<id>                                         → стан сесії і стиснута історія (репліки, статуси, result)
@@ -140,15 +140,21 @@ DO ставить alarm на межу строку входу мінус 3 дн�
 
 `x-secret` мають усі хмарні сесії середовища, тож публікувати прошивку технічно може будь-яка; «лише на прохання власника» — правило в скілі, а не заборона.
 
-## Sure: конектор claude.ai
-
-MCP у плагіні не підійшов: claude.ai перетворює його на звичайний конектор, не підставляє `${AGENT_URL}`, а запити конекторів ідуть із серверів Anthropic, тобто не через проксі середовища з `x-secret`. Тому Sure — окремий конектор, а плагін `sure` містить лише скіл `finance`.
+## Sure: два входи через воркер
 
 ```
-claude.ai ──(токен OAuth)──▶ Cloudflare Access ──(JWT)──▶ /mcp/sure ──(Bearer Sure + Service Token)──▶ Sure
+хмарна сесія (плагін sure) ──(x-secret)──────────────▶ /device/cloud/mcp/sure ─┐
+застосунок Claude (конектор) ──(OAuth)──▶ Access ──▶ /mcp/sure ────────────────┴─(Bearer Sure + Service Token)──▶ Sure
 ```
 
-Сервер OAuth — сам Access (Managed OAuth), свого коду входу немає. Воркер (`interface/cloud/mcp.ts`) перевіряє JWT за окремим `MCP_ACCESS_AUD`, тож токен конектора не відкриває решту агента, а `x-secret` хмарних сесій не відкриває Sure.
+- **Плагін `sure`**: MCP-клієнт працює у VM сесії й ходить через проксі середовища, який додає `x-secret`. OAuth там не підходить: увійти нікому, а хост `*.cloudflareaccess.com` закритий мережею сесії (`ERR_PROXY_TUNNEL`). Адреса — `${AGENT_URL}` із середовища; якщо claude.ai пропонує підключити цей сервер як конектор, вікно можна закрити.
+- **Конектор claude.ai**: для сесій, відкритих у застосунку. Сервер OAuth — сам Access (Managed OAuth), JWT перевіряється за окремим `MCP_ACCESS_AUD`, тож токен конектора не відкриває решту агента.
+
+**Компроміс.** `x-secret` спільний для всіх хмарних сесій середовища: з увімкненим плагіном кожна нова сесія має інструменти Sure (і на запис), а без плагіна технічно може дістатися до них через `curl`. Справжня ізоляція — окреме середовище claude.ai з власним секретом; не зроблено.
+
+Плагін у хмарній сесії ще не перевірено.
+
+### Налаштування конектора
 
 Налаштування (лише власник):
 
@@ -163,7 +169,7 @@ claude.ai ──(токен OAuth)──▶ Cloudflare Access ──(JWT)──�
 
 - `mcpServers` з адресою `/mcp/sure`: сесія бачить сервер і йде до нього через api.anthropic.com, але з'єднання падає (`-32013`).
 - Публічний MCP без входу через `mcpServers` падає з тією самою `-32013`, тож справа не в Sure і не в OAuth.
-- `connectors` (→ `session_context.mcp_connector_ids`): сервер поле мовчки відкидає.
+- `session_context.mcp_connector_ids`: сервер поле мовчки відкидає (код прибрано).
 - `claude --cloud` з повним входом CLI: конектора теж немає, тож річ не в scopes воркера.
 
-Висновок: Sure доступний у сесіях, відкритих у застосунку з увімкненим конектором (не перевірено), або через маршрут claude.ai, до якого його додано (не перевірено).
+Тому для таких сесій Sure дає плагін, а не конектор.

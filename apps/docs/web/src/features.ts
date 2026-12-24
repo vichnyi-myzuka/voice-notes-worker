@@ -130,7 +130,7 @@ export const categories: FeatureCategory[] = [
 		page: "sites",
 		features: [
 			done("Sure", "Особисті фінанси: транзакції, рахунки, бюджети."),
-			{ name: "Sure у хмарних сесіях", text: "Конектор claude.ai на /mcp/sure зі входом через Cloudflare Access і скіл finance. Ще не перевірено на claude.ai.", status: "wip" },
+			{ name: "Sure у хмарних сесіях", text: "Плагін sure через воркер; у застосунку Claude ще й конектор зі входом Cloudflare Access. Плагін ще не перевірено в хмарі.", status: "wip" },
 			done("Сільпо", "Замовлення, чеки, товари; лише читання."),
 			done("Google Calendar", "Розклад і події."),
 			done("Cloudflare", "Акаунт Cloudflare лише для читання."),

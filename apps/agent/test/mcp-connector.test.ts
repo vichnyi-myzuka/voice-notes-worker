@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { handleMcp } from "../src/interface/cloud";
+import { handleCloudMcp, handleMcp } from "../src/interface/cloud";
 
 // Підпис JWT перевіряє packages/core/test/access.test.ts; тут важливо, що береться AUD застосунку /mcp, а не агента.
 vi.mock("../../../packages/core/src/infrastructure/access", () => ({
 	verifyAccess: async (req: Request, cfg: { aud?: string }) => req.headers.get("cf-access-jwt-assertion") === cfg.aud,
 }));
+
+// timingSafeEqual є лише в workerd: у Node мокаємо порівняння.
+vi.mock("../../../packages/core/src/infrastructure/security", () => ({ safeEqual: async (a: string, b: string) => a === b }));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -40,5 +43,24 @@ describe("MCP Sure як конектор claude.ai", () => {
 		expect(headers.get("mcp-session-id")).toBe("s1");
 		expect(headers.get("mcp-protocol-version")).toBe("2025-06-18");
 		expect(headers.get("cf-access-jwt-assertion")).toBeNull();
+	});
+});
+
+describe("MCP Sure для хмарних сесій (плагін sure)", () => {
+	const cloudEnv = { ...env, CLOUD_HOOK_SECRET: "hook" };
+
+	it("пускає лише за x-secret; JWT конектора тут не діє", async () => {
+		expect((await handleCloudMcp(req("/device/cloud/mcp/sure"), cloudEnv)).status).toBe(403);
+		expect((await handleCloudMcp(req("/device/cloud/mcp/sure", { "cf-access-jwt-assertion": "mcp" }), cloudEnv)).status).toBe(403);
+		expect((await handleCloudMcp(req("/device/cloud/mcp/other", { "x-secret": "hook" }), cloudEnv)).status).toBe(404);
+	});
+
+	it("пересилає в Sure із секретами воркера, без x-secret", async () => {
+		const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}", { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+		expect((await handleCloudMcp(req("/device/cloud/mcp/sure", { "x-secret": "hook" }), cloudEnv)).status).toBe(200);
+		const headers = fetchMock.mock.calls[0][1].headers as Headers;
+		expect(headers.get("authorization")).toBe("Bearer sure-token");
+		expect(headers.get("x-secret")).toBeNull();
 	});
 });
