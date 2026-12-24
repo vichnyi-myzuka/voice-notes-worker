@@ -1,8 +1,9 @@
 // СПАЙК (docs/cloud-sessions.md, «Звичайні сесії через HTTP API»): власний вхід воркера в claude.ai і виклики недокументованого
 // API хмарних сесій, яким користується CLI `claude`. Формати записано з трафіку й коду CLI 2.1.318: можуть змінитися без попередження.
 // Токени живуть лише в сховищі Durable Object і назовні (у відповіді API воркера) не віддаються.
-import type { CloudAsk } from "../../domain/agent";
+import type { AgentStatus, CloudAsk } from "../../domain/agent";
 import { coordinatorId, lastPost, projectName, type ProjectEvent, type ProjectPost } from "./projects";
+import { advance, cardMessage, cardNote, cardRequestId, threadIds, type ThreadLog } from "./threads";
 
 // Константи CLI (`claude`): клієнт OAuth, сторінка входу claude.ai, обмін і оновлення токена, сторінка з кодом для ручного вставлення
 export const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -22,6 +23,9 @@ export type Storage = { get<T>(key: string): Promise<T | undefined>; put(key: st
 
 type Tokens = { access: string; refresh: string; expiresAt: number; refreshExpiresAt?: number; scope: string; orgUuid?: string; obtainedAt: number };
 export type SavedProject = { id: string; name: string };
+// Гілка проєкту: стан сесії, останнє видиме повідомлення й незакрита картка рішення
+export type ThreadState = { state: SessionState; log: ThreadLog };
+type SavedThread = ThreadLog & { at?: string; requests: PendingAction[] };
 type Pending = { verifier: string; state: string; at: number };
 // Що показало кожне оновлення: чи прийшов новий refresh-токен і на скільки продовжено строки (без самих токенів)
 export type RefreshNote = { at: number; ok: boolean; rotated?: boolean; expiresIn?: number; refreshExpiresIn?: number; status?: number; error?: string };
@@ -34,6 +38,7 @@ const randomB64 = (n: number) => b64url(crypto.getRandomValues(new Uint8Array(n)
 
 export class ClaudeAccount {
 	#refreshing: Promise<Tokens> | undefined;
+	#threads = new Map<string, { at: number; threads: ThreadState[]; loading?: Promise<ThreadState[]> }>();
 
 	constructor(
 		private readonly storage: Storage,
@@ -226,17 +231,29 @@ export class ClaudeAccount {
 	// Стан сесії: відповідь лежить у `response_shape`; лишаємо те, що читає людина (без config, де системний промпт сесії).
 	// Сесія чекає на людину, а самого запиту в стані немає (так буває з AskUserQuestion) — шукаємо його в подіях.
 	async session(sessionId: string): Promise<SessionState> {
-		const t = await this.tokens();
-		const raw = await this.#json<{ response_shape?: Record<string, unknown> }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}`, t, { platform: "claude_code_sdk" });
-		const state = sessionState(raw.response_shape ?? {});
-		if (state.bucket === "blocked" && !(state.requiresAction[0] as PendingAction | undefined)?.request_id) {
-			const events = await this.#json<{ data?: RequestEvent[] }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events?limit=100&sort_order=desc`, t, { platform: "claude_code_sdk" });
-			state.requiresAction = openRequests(events.data ?? []);
-		}
+		const state = await this.#state(sessionId);
+		if (state.bucket === "blocked" && !hasRequest(state)) state.requiresAction = openRequests(await this.#recent<RequestEvent>(sessionId));
+		return this.#withAnswers(sessionId, state);
+	}
+
+	// Додає вже дані відповіді на питання запиту, який зараз відкрито
+	async #withAnswers(sessionId: string, state: SessionState): Promise<SessionState> {
 		const pending = state.requiresAction[0] as PendingAction | undefined;
 		const answered = pending && questionsOf(pending) && (await this.storage.get<Answered>(`answers:${sessionId}`));
 		return answered && answered.requestId === pending.request_id ? { ...state, answers: answered.answers } : state;
 	}
+
+	async #state(sessionId: string): Promise<SessionState> {
+		const raw = await this.#json<{ response_shape?: Record<string, unknown> }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}`, await this.tokens(), { platform: "claude_code_sdk" });
+		return sessionState(raw.response_shape ?? {});
+	}
+
+	// Останні 100 подій сесії, найновіші першими
+	async #recent<E>(sessionId: string): Promise<E[]> {
+		const raw = await this.#json<{ data?: E[] }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events?limit=100&sort_order=desc`, await this.tokens(), { platform: "claude_code_sdk" });
+		return raw.data ?? [];
+	}
+
 
 	// Сесії акаунта, найновіші першими (як `claude` CLI: /v1/code/sessions). Архівовані відкидаються.
 	async listSessions(limit = 20): Promise<SessionState[]> {
@@ -266,19 +283,94 @@ export class ClaudeAccount {
 	async removeProject(id: string): Promise<void> {
 		await this.storage.put("projects", (await this.savedProjects()).filter((p) => p.id !== id));
 		await this.storage.delete(`post:${id}`);
+		for (const thread of await this.#threadIds(id)) await this.storage.delete(`thread:${thread}`);
+		await this.storage.delete(`threads:${id}`);
+		this.#threads.delete(id);
 	}
 
 	// Останнє повідомлення Claude в чаті проєкту. Серед останніх 100 подій його може не бути (координатор стежить за гілками мовчки),
 	// тому попереднє знайдене зберігаємо.
 	async projectPost(id: string): Promise<ProjectPost | undefined> {
-		const t = await this.tokens();
-		const raw = await this.#json<{ data?: ProjectEvent[] }>("GET", `/v1/code/sessions/${encodeURIComponent(id)}/events?limit=100&sort_order=desc`, t, { platform: "claude_code_sdk" });
-		const saved = await this.storage.get<ProjectPost>(`post:${id}`);
-		const post = lastPost(raw.data ?? []);
-		if (!post || (saved && saved.rev >= post.rev)) return saved;
-		await this.storage.put(`post:${id}`, post);
-		return post;
+		return (await this.#readProject(id)).post;
 	}
+
+	// Події чату проєкту дають і останнє повідомлення, і id гілок; давніші за 100 подій беремо зі збереженого
+	async #readProject(id: string): Promise<{ post?: ProjectPost; threads: string[] }> {
+		const events = await this.#recent<ProjectEvent>(id);
+		const [savedPost, savedIds] = [await this.storage.get<ProjectPost>(`post:${id}`), await this.#threadIds(id)];
+		const fresh = lastPost(events);
+		const post = fresh && !(savedPost && savedPost.rev >= fresh.rev) ? fresh : savedPost;
+		if (post && post !== savedPost) await this.storage.put(`post:${id}`, post);
+		const threads = [...new Set([...threadIds(events, id), ...savedIds])].slice(0, THREADS_KEPT);
+		if (threads.join() !== savedIds.join()) await this.storage.put(`threads:${id}`, threads);
+		return { post, threads };
+	}
+
+	async #threadIds(project: string): Promise<string[]> {
+		return (await this.storage.get<string[]>(`threads:${project}`)) ?? [];
+	}
+
+	// Гілки проєкту без архівованих. cached: досить недавнього знімка (стан проєкту в переліку), а свіжий береться у фоні,
+	// щоб список проєктів не чекав на всі гілки.
+	async threads(project: string, cached = false): Promise<ThreadState[]> {
+		const known = this.#threads.get(project);
+		const age = known ? this.now() - known.at : Infinity;
+		if (cached && known && age < THREADS_FRESH_MS) return known.threads;
+		const loading = known?.loading ?? this.#loadThreads(project);
+		if (!known?.loading) this.#threads.set(project, { at: known?.at ?? 0, threads: known?.threads ?? [], loading });
+		if (cached && known && age < THREADS_STALE_MS) {
+			loading.catch((err) => console.error(`threads ${project}:`, err));
+			return known.threads;
+		}
+		if (!cached) return loading;
+		// Знімка ще нема (воркер щойно прокинувся): перелік проєктів довго не тримаємо, наступне опитування за кілька секунд уже матиме гілки
+		loading.catch((err) => console.error(`threads ${project}:`, err));
+		return Promise.race([loading, new Promise<ThreadState[]>((resolve) => setTimeout(resolve, THREADS_WAIT_MS, []))]);
+	}
+
+	async #loadThreads(project: string): Promise<ThreadState[]> {
+		try {
+			const { threads: ids } = await this.#readProject(project);
+			const read = await Promise.all(ids.slice(0, THREADS_SHOWN).map((id) => this.#readThread(id, false).catch((err: unknown) => void console.error(`thread ${id}:`, err))));
+			const threads = read.filter((t): t is ThreadState => !!t && t.state.status !== "archived");
+			this.#threads.set(project, { at: this.now(), threads });
+			return threads;
+		} catch (err) {
+			const known = this.#threads.get(project);
+			if (known?.at) this.#threads.set(project, { at: known.at, threads: known.threads });
+			else this.#threads.delete(project);
+			throw err;
+		}
+	}
+
+	// undefined — це не гілка доданого проєкту
+	async thread(id: string): Promise<ThreadState | undefined> {
+		for (const p of await this.savedProjects()) if ((await this.#threadIds(p.id)).includes(id)) return this.#readThread(id, true);
+		return undefined;
+	}
+
+	// Події читаємо для відкритої гілки (fresh) або коли в ній щось сталося відтоді; поки гілка працює, для списку досить збереженого
+	async #readThread(id: string, fresh: boolean): Promise<ThreadState> {
+		const [state, saved] = await Promise.all([this.#state(id), this.storage.get<SavedThread>(`thread:${id}`)]);
+		let log: SavedThread = saved ?? { seq: 0, requests: [] };
+		if (fresh || (agentStatus(state) !== "working" && (!saved || saved.at !== state.lastEventAt))) {
+			const events = await this.#recent<ProjectEvent & RequestEvent>(id);
+			log = { ...advance(saved, events), at: state.lastEventAt, requests: openRequests(events) };
+			if (JSON.stringify(log) !== JSON.stringify(saved)) await this.storage.put(`thread:${id}`, log);
+		}
+		const requiresAction = state.bucket === "blocked" && !hasRequest(state) ? log.requests : state.requiresAction;
+		return { state: await this.#withAnswers(id, { ...state, id: state.id ?? id, requiresAction }), log: { seq: log.seq, post: log.post, card: log.card } };
+	}
+
+	// Відповідь на картку рішення гілки: номер варіанта, слова чи undefined (пропустити). Натиснути картку через API не можна, тож текст іде в гілку, а закриває картку сам Claude.
+	async answerCard(id: string, requestId: string, reply: string | number | undefined): Promise<"ok" | "stale" | "unsupported"> {
+		const thread = await this.thread(id);
+		if (!thread?.log.card || cardRequestId(thread.log) !== requestId) return "stale";
+		if (typeof reply === "number" && !thread.log.card.options[reply]) return "unsupported";
+		await this.send(id, cardMessage(reply, thread.log.card));
+		return "ok";
+	}
+
 
 	// Архівувати сесію (як «Archive» у застосунку; 409 — уже архівована)
 	async archive(sessionId: string): Promise<void> {
@@ -316,6 +408,27 @@ export class ClaudeAccount {
 	}
 }
 
+// Гілок проєкту: скільки id пам'ятаємо і скільки показуємо; скільки знімок переліку вважається свіжим і скільки його ще можна віддати, оновлюючи у фоні;
+// скільки перелік проєктів чекає на перший знімок
+const THREADS_KEPT = 40;
+const THREADS_SHOWN = 12;
+const THREADS_FRESH_MS = 10_000;
+const THREADS_STALE_MS = 60_000;
+const THREADS_WAIT_MS = 1_000;
+
+// Стан сесії Claude → стан для диктофона: працює, поки сесія в роботі (status_bucket working чи worker running), інакше чекає.
+export function agentStatus(s: SessionState): AgentStatus {
+	return s.bucket === "working" || s.worker === "running" || s.status === "running" ? "working" : "idle";
+}
+
+// Запитання гілки: справжній запит дозволу важливіший за картку
+export function threadAsk({ state, log }: ThreadState): CloudAsk | undefined {
+	const pending = pendingAsk(state);
+	if (pending || !log.card) return pending;
+	const text = [questionText(log.card, 0, 1), cardNote(log)].filter(Boolean).join(" --- ");
+	return { requestId: cardRequestId(log)!, text, allowable: false, question: { step: 0, options: log.card.options.map((o) => o.label) } };
+}
+
 // Нагадування про повторний вхід: строк refresh-токена фіксований (~29 днів від входу) і з оновленням не продовжується.
 // Повертає текст (якщо пора нагадати) і коли перевірити наступного разу (undefined — більше не треба).
 export const REMIND_BEFORE_MS = 3 * 86_400_000;
@@ -334,6 +447,8 @@ export function sessionState(s: Record<string, unknown>): SessionState {
 	const pick = (k: string) => (typeof s[k] === "string" ? (s[k] as string) : undefined);
 	return { id: pick("id"), title: pick("title"), status: pick("status"), bucket: pick("status_bucket"), worker: pick("worker_status"), line: pick("status_line"), connection: pick("connection_status"), lastEventAt: pick("last_event_at") ?? pick("updated_at"), url: pick("session_url"), requiresAction: Array.isArray(s.requires_action_details_list) ? s.requires_action_details_list : [] };
 }
+
+const hasRequest = (s: SessionState) => !!(s.requiresAction[0] as PendingAction | undefined)?.request_id;
 
 export type PendingAction = { request_id?: string; tool_name?: string; display_tool_name?: string; input?: unknown };
 

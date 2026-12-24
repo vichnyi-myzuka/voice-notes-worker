@@ -2,7 +2,7 @@ import { extractImages } from "../progress";
 import { toMedia } from "./media";
 import { DEVICE_SESSIONS_MAX } from "./device";
 import { display } from "./oled";
-import type { AnswerOutcome, CloudAsk, CloudSessions, Device as DevicePort, DeviceReply, DeviceSession, ReplyOutcome } from "../../domain/agent";
+import type { AnswerOutcome, CloudAsk, CloudSessionInfo, CloudSessions, CloudThread, Device as DevicePort, DeviceReply, DeviceSession, ReplyOutcome } from "../../domain/agent";
 
 // Диктофон дивиться на хмарні сесії Claude: список, стан, відповідь і rev беруться з самого Claude, воркер нічого не зберігає.
 // Картинка — перше https-зображення у відповіді (файли з VM сесії воркеру недоступні).
@@ -39,6 +39,13 @@ const squash = (s: string) => s.replace(/\s+/g, "");
 const fullyShown = (text: string) => squash(display(text, ASK_MAX)) === squash(text);
 const askKind = (ask: CloudAsk): "allow" | "deny" => (ask.allowable && fullyShown(ask.text) ? "allow" : "deny");
 
+// Що з цього видно на екрані: запит, якщо він є, інакше остання відповідь
+function shown({ info, last, kind }: { info: CloudSessionInfo; last?: { rev: number; text: string }; kind?: "project" | "thread" }): DeviceReply {
+	const mark = { ...(kind === "project" && { project: true as const }), ...(kind === "thread" && { thread: true as const }) };
+	if (info.ask) return { rev: revOf(info.ask), status: info.status, text: info.ask.text, media: false, ask: askKind(info.ask), ...(info.ask.question && { options: info.ask.question.options }), ...mark };
+	return { rev: last?.rev ?? 0, status: info.status, text: last?.text ?? "", media: !!(last && imageUrl(last.text)), ...mark };
+}
+
 export class CloudDevice implements DevicePort {
 	constructor(private readonly deps: CloudDeviceDeps) {}
 
@@ -47,39 +54,56 @@ export class CloudDevice implements DevicePort {
 		return sessions.map((s) => ({ id: toDeviceId(s.id), status: s.status, title: s.title, ...(s.asks && { asks: true }) }));
 	}
 
-	// Проєкти в порядку додавання. Координатор часто «чекає на людину» й без запиту дозволу, тому asks лише за справжнім запитом. Той, чию сесію Claude не віддав, лишається в списку: його можна відкрити ще раз
+	// Проєкти в порядку додавання. У переліку проєкт працює, якщо працює його чат чи хоч одна гілка; ask — коли питає сам чат або,
+	// якщо ніхто не працює, якась гілка. Координатор часто «чекає на людину» й без запиту дозволу, тому asks лише за справжнім запитом.
+	// Проєкт, чию сесію Claude не віддав, лишається в списку: його можна відкрити ще раз.
 	async deviceProjects(): Promise<DeviceSession[]> {
 		const projects = await this.deps.cloud.projects();
 		return Promise.all(
 			projects.map(async ({ id, name }) => {
-				const info = await this.deps.cloud.info(id).catch(() => undefined);
-				return { id: toDeviceId(id), status: info?.status ?? "stopped", title: name, ...(info?.ask && { asks: true }) };
+				const [chat, threads] = await Promise.all([this.deps.cloud.info(id).catch(() => undefined), this.deps.cloud.threads(id, true).catch((): CloudThread[] => [])]);
+				const working = threads.some((t) => t.status === "working");
+				const asks = chat?.ask || (chat?.status !== "working" && !working && threads.some((t) => t.asks));
+				return { id: toDeviceId(id), status: working ? "working" : (chat?.status ?? "stopped"), title: name, ...(asks && { asks: true }) };
 			}),
 		);
+	}
+
+	// Чат проєкту і його гілки, кожне лише зі своїм станом: спершу ті, що питають, далі свіжіші, завершені внизу
+	async deviceThreads(deviceId: string): Promise<DeviceSession[] | undefined> {
+		const id = fromDeviceId(deviceId);
+		if (!id || !(await this.isProject(id))) return undefined;
+		const [chat, threads] = await Promise.all([this.deps.cloud.info(id).catch(() => undefined), this.deps.cloud.threads(id, false)]);
+		const order = (t: CloudThread) => (t.asks ? 0 : t.done ? 2 : 1);
+		const sorted = [...threads].sort((a, b) => order(a) - order(b) || (b.at ?? "").localeCompare(a.at ?? ""));
+		return [
+			{ id: toDeviceId(id), status: chat?.status ?? "stopped", title: "Project chat", ...(chat?.ask && { asks: true }) },
+			...sorted.map((t) => ({ id: toDeviceId(t.id), status: t.status, title: t.title, ...(t.asks && { asks: true }) })),
+		];
 	}
 
 	private async isProject(id: string): Promise<boolean> {
 		return (await this.deps.cloud.projects()).some((p) => p.id === id);
 	}
 
-	async deviceReply(deviceId: string): Promise<DeviceReply | undefined> {
-		const id = fromDeviceId(deviceId);
-		if (!id) return undefined;
+	// Сесія, чат проєкту чи гілка: стан із запитом, якщо він є, і останній текст
+	private async look(id: string): Promise<{ info: CloudSessionInfo; last?: { rev: number; text: string }; kind?: "project" | "thread" } | undefined> {
 		const project = await this.isProject(id);
-		const [info, last] = await Promise.all([this.deps.cloud.info(id), this.lastText(id, project)]);
-		if (!info) return undefined;
-		const mark = project && { project: true as const };
-		if (info.ask) return { rev: revOf(info.ask), status: info.status, text: info.ask.text, media: false, ask: askKind(info.ask), ...(info.ask.question && { options: info.ask.question.options }), ...mark };
-		return { rev: last?.rev ?? 0, status: info.status, text: last?.text ?? "", media: !!(last && imageUrl(last.text)), ...mark };
+		const thread = project ? undefined : await this.deps.cloud.thread(id);
+		if (thread) return { info: thread, last: thread.post, kind: "thread" };
+		const [info, last] = await Promise.all([this.deps.cloud.info(id), (project ? this.deps.cloud.projectPost(id) : this.deps.cloud.lastReply(id)).catch(() => undefined)]);
+		return info && { info, last, ...(project && { kind: "project" as const }) };
 	}
 
-	private lastText(id: string, project: boolean): Promise<{ rev: number; text: string } | undefined> {
-		return (project ? this.deps.cloud.projectPost(id) : this.deps.cloud.lastReply(id)).catch(() => undefined);
+	async deviceReply(deviceId: string): Promise<DeviceReply | undefined> {
+		const id = fromDeviceId(deviceId);
+		const seen = id ? await this.look(id) : undefined;
+		return seen && shown(seen);
 	}
 
 	async deviceMedia(deviceId: string): Promise<Uint8Array | undefined> {
 		const id = fromDeviceId(deviceId);
-		const last = id ? await this.lastText(id, await this.isProject(id)) : undefined;
+		const last = id ? (await this.look(id))?.last : undefined;
 		const url = last && imageUrl(last.text);
 		if (!url) return undefined;
 		try {
@@ -94,36 +118,38 @@ export class CloudDevice implements DevicePort {
 	// Уточнення голосом іде в сесію, лише якщо агент не написав нового з того, що бачив диктофон (rev = basedOn). У чаті проєкту йде
 	// кілька справ одразу, тож нове повідомлення там не робить запис застарілим.
 	async deviceResume(deviceId: string, text: string, basedOn: number): Promise<ReplyOutcome> {
+		const { cloud } = this.deps;
 		const id = fromDeviceId(deviceId);
-		const reply = id && (await this.deviceReply(deviceId));
-		if (!id || !reply) return "unknown";
-		if (reply.project) return await this.deps.cloud.tellProject(id, text), "ok";
-		if (reply.rev !== basedOn) return "stale";
+		const seen = id ? await this.look(id) : undefined;
+		if (!id || !seen) return "unknown";
+		if (seen.kind === "project") return await cloud.tellProject(id, text), "ok";
+		if (shown(seen).rev !== basedOn) return "stale";
 		// На екрані питання агента: сесія стоїть, доки не отримає відповідь саме на нього, звичайна репліка її не зрушить
-		const ask = reply.ask && (await this.deps.cloud.info(id))?.ask;
-		if (ask && revOf(ask) !== basedOn) return "stale";
-		if (ask?.question) return (await this.deps.cloud.answerQuestion(id, ask.requestId, ask.question.step, text)) === "ok" ? "ok" : "stale";
-		await this.deps.cloud.send(id, text);
+		const ask = seen.info.ask;
+		if (ask?.question) return (await cloud.answerQuestion(id, ask.requestId, ask.question.step, text)) === "ok" ? "ok" : "stale";
+		await (seen.kind === "thread" ? cloud.tellThread(id, text) : cloud.send(id, text));
 		return "ok";
 	}
 
-	// Allow / Deny на запит, який був на екрані (basedOn — його rev)
+	// Allow / Deny на запит, який був на екрані (basedOn — його rev). Deny на картку рішення пропускає її без вибору.
 	async deviceAnswer(deviceId: string, allow: boolean, basedOn: number): Promise<AnswerOutcome> {
 		const id = fromDeviceId(deviceId);
-		const info = id ? await this.deps.cloud.info(id) : undefined;
-		if (!id || !info) return "unknown";
-		if (!info.ask || revOf(info.ask) !== basedOn) return "stale";
-		if (allow && askKind(info.ask) !== "allow") return "unsupported";
-		return this.deps.cloud.answer(id, info.ask.requestId, allow);
+		const seen = id ? await this.look(id) : undefined;
+		if (!id || !seen) return "unknown";
+		const { ask } = seen.info;
+		if (!ask || revOf(ask) !== basedOn) return "stale";
+		if (allow && askKind(ask) !== "allow") return "unsupported";
+		return this.deps.cloud.answer(id, ask.requestId, allow);
 	}
 
 	// Варіант відповіді на питання, яке було на екрані
 	async deviceChoose(deviceId: string, option: number, basedOn: number): Promise<AnswerOutcome> {
 		const id = fromDeviceId(deviceId);
-		const info = id ? await this.deps.cloud.info(id) : undefined;
-		if (!id || !info) return "unknown";
-		if (!info.ask?.question || revOf(info.ask) !== basedOn) return "stale";
-		return this.deps.cloud.answerQuestion(id, info.ask.requestId, info.ask.question.step, option);
+		const seen = id ? await this.look(id) : undefined;
+		if (!id || !seen) return "unknown";
+		const { ask } = seen.info;
+		if (!ask?.question || revOf(ask) !== basedOn) return "stale";
+		return this.deps.cloud.answerQuestion(id, ask.requestId, ask.question.step, option);
 	}
 
 	// Видалення з диктофона архівує сесію (як «Archive» у застосунку Claude)

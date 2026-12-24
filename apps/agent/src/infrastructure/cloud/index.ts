@@ -1,10 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import { tgSendMessage } from "@voice-notes/core";
 import type { ChatEnv } from "../../env";
-import type { AgentStatus, CloudSessions } from "../../domain/agent";
+import type { CloudSessions, CloudThread } from "../../domain/agent";
 import { CLOUD_SILPO_PATH, silpoLogin } from "../logins";
 import { voiceMessage } from "./projects";
-import { ApiError, ClaudeAccount, loginReminder, pendingAsk, type AuthStatus, type NewSessionInput, type SavedProject, type SessionEvent, type SessionState } from "./account";
+import { isCard, threadMessage } from "./threads";
+import { ApiError, ClaudeAccount, agentStatus, loginReminder, pendingAsk, threadAsk, type AuthStatus, type NewSessionInput, type SavedProject, type SessionEvent, type SessionState, type ThreadState } from "./account";
 
 export type { AuthStatus, NewSessionInput, RefreshNote, SavedProject, SessionEvent, SessionState } from "./account";
 
@@ -130,6 +131,15 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	projectPost(id: string) {
 		return this.#account.projectPost(id);
 	}
+	threads(project: string, cached: boolean) {
+		return this.#account.threads(project, cached);
+	}
+	thread(id: string) {
+		return this.#account.thread(id);
+	}
+	answerCard(id: string, requestId: string, reply: string | number | undefined) {
+		return this.#account.answerCard(id, requestId, reply);
+	}
 	listSessions(limit: number) {
 		return this.#account.listSessions(limit);
 	}
@@ -197,15 +207,14 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	}
 }
 
-// Стан сесії Claude → стан для диктофона: працює, поки сесія в роботі (status_bucket working чи worker running), інакше чекає.
-export function agentStatus(s: SessionState): AgentStatus {
-	return s.bucket === "working" || s.worker === "running" || s.status === "running" ? "working" : "idle";
-}
-
 // Порт CloudSessions (domain/agent) поверх DO
 export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessions {
 	const stub = ns.get(ns.idFromName("cloud"));
 	const info = (s: SessionState) => ({ id: s.id ?? "", title: s.title || s.id || "", status: agentStatus(s), ...(s.bucket === "blocked" && { asks: true }) });
+	const thread = (t: ThreadState): CloudThread => {
+		const ask = threadAsk(t);
+		return { ...info(t.state), asks: !!ask || t.state.bucket === "blocked", ...(ask && { ask }), ...(t.log.post && { post: t.log.post }), done: t.state.bucket === "completed", at: t.state.lastEventAt };
+	};
 	return {
 		create: async (task) => {
 			const out = (await stub.createSession(task)) as { id?: string; raw: { session_url?: string } };
@@ -220,11 +229,17 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 		},
 		projects: () => stub.savedProjects(),
 		projectPost: (id) => stub.projectPost(id),
+		threads: async (project, cached) => ((await stub.threads(project, cached)) as unknown as ThreadState[]).map(thread),
+		thread: async (id) => {
+			const t = (await stub.thread(id)) as unknown as ThreadState | undefined;
+			return t && thread(t);
+		},
+		tellThread: async (id, text) => void (await stub.send(id, threadMessage(text))),
 		tellProject: async (id, text) => void (await stub.send(id, voiceMessage(text))),
 		lastReply: (id) => stub.lastReply(id),
 		send: async (id, text) => void (await stub.send(id, text)),
-		answer: (id, requestId, allow) => stub.answer(id, requestId, allow),
-		answerQuestion: (id, requestId, step, reply) => stub.answerQuestion(id, requestId, step, reply),
+		answer: (id, requestId, allow) => (isCard(requestId) ? (allow ? Promise.resolve("unsupported" as const) : stub.answerCard(id, requestId, undefined)) : stub.answer(id, requestId, allow)),
+		answerQuestion: (id, requestId, step, reply) => (isCard(requestId) ? stub.answerCard(id, requestId, reply) : stub.answerQuestion(id, requestId, step, reply)),
 		archive: (id) => stub.archive(id),
 	};
 }
