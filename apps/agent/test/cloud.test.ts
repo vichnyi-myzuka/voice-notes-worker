@@ -51,6 +51,24 @@ describe("хмарний спайк", () => {
 		expect(log.events.at(-1)).toMatchObject({ ref: undefined, sinceFireMs: undefined });
 	});
 
+	it("вхід у Сільпо: редірект на сторінку Сільпо, чужий state і збій не підключають", async () => {
+		const silpo = {
+			silpoLoginUrl: vi.fn(async () => "https://mcp.silpo.ua/authorize?x=1"),
+			silpoCallback: vi.fn(async (_code: string, state: string) => state === "good"),
+			silpoToken: async () => undefined,
+		};
+		const get = (path: string) => handleCloud(req(`/api/cloud/silpo/${path}`), env, fakeLog(), undefined, silpo);
+		const login = await get("login");
+		expect(login.status).toBe(302);
+		expect(login.headers.get("location")).toBe("https://mcp.silpo.ua/authorize?x=1");
+		expect(silpo.silpoLoginUrl).toHaveBeenCalledWith("https://agent.example");
+		expect((await get("callback?code=c&state=good")).status).toBe(200);
+		expect((await get("callback?code=c&state=bad")).status).toBe(400);
+		expect((await get("callback?error=denied")).status).toBe(400);
+		silpo.silpoLoginUrl.mockRejectedValueOnce(new Error("register 500"));
+		expect((await get("login")).status).toBe(502);
+	});
+
 	it("вхід і сесії: сторінка входу, обов'язкові параметри, помилка DO → 502", async () => {
 		const account = {
 			loginUrl: vi.fn(async () => "https://claude.com/cai/oauth/authorize?a=1&b=2"),

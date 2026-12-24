@@ -1,0 +1,9 @@
+{
+  "name": "silpo",
+  "version": "0.1.0",
+  "description": "Покупки власника в Сільпо у хмарних сесіях Claude Code: MCP через воркер агента і скіл groceries",
+  "author": {
+    "name": "vichnyi-myzuka"
+  },
+  "homepage": "https://github.com/vichnyi-myzuka/voice-notes-worker/blob/main/docs/cloud-sessions.md"
+}

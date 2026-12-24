@@ -16,7 +16,7 @@ import cloudflareAgent from "../../../../payload/cloudflare-agent.md";
 import sureAgent from "../../../../payload/sure-agent.md";
 import { MCP_NAMES, type McpName, type OAuthMcpName } from "../../../domain/agent";
 import type { OAuthToken } from "@voice-notes/oauth";
-import { CLOUDFLARE_MCP_URL, SILPO_MCP_URL } from "../logins";
+import { CLOUDFLARE_MCP_URL, SILPO_MCP_URL } from "../../logins";
 import { REPORT_SITE_FILES } from "./report-site";
 
 // Файли, які воркер розкладає в контейнер сам (а не кладе в образ): вони змінюються часто, і від цього не мають скидатися знімки

@@ -1,21 +1,24 @@
 // Входи в сервіси власника для MCP-серверів у контейнері сесії (див. mcpConfig у payload.ts). Саму логіку OAuth дає @voice-notes/oauth.
 // Власник один раз відкриває сторінку входу; токени живуть у сховищі Durable Object, у контейнер іде лише короткий access-токен.
 import { OAuthLogin } from "@voice-notes/oauth";
-import type { OAuthMcpName } from "../../../domain/agent";
+import type { OAuthMcpName } from "../../domain/agent";
 
 export const SILPO_MCP_URL = "https://mcp.silpo.ua/mcp";
 const SILPO_ISSUER = "https://mcp.silpo.ua";
 
-// Офіційний MCP Сільпо: OAuth 2.1 з PKCE і динамічною реєстрацією клієнта (/silpo/login).
-export const silpoLogin = (storage: ConstructorParameters<typeof OAuthLogin>[0]) =>
+// Офіційний MCP Сільпо: OAuth 2.1 з PKCE і динамічною реєстрацією клієнта (/silpo/login; для хмарних сесій окремий вхід, CLOUD_SILPO_PATH).
+export const silpoLogin = (storage: ConstructorParameters<typeof OAuthLogin>[0], callbackPath = "/silpo/callback") =>
 	new OAuthLogin(storage, {
 		name: "silpo",
 		key: "silpo",
 		authUrl: `${SILPO_ISSUER}/authorize`,
 		tokenUrl: `${SILPO_ISSUER}/token`,
-		callbackPath: "/silpo/callback",
+		callbackPath,
 		register: { url: `${SILPO_ISSUER}/register`, clientName: "Agent" },
 	});
+
+// Вхід для хмарних сесій: свій клієнт і свої токени в DO CloudLog, тож він не залежить від контейнера і не ділить з ним refresh-токен.
+export const CLOUD_SILPO_PATH = "/api/cloud/silpo/";
 
 export const CLOUDFLARE_MCP_URL = "https://mcp.cloudflare.com/mcp";
 const CLOUDFLARE_ISSUER = "https://mcp.cloudflare.com";

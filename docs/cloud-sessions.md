@@ -117,7 +117,7 @@ DO ставить alarm на межу строку входу мінус 3 дн�
 
 ## Плагін `agent`
 
-Плагіни, встановлені на комп'ютері, у хмарні сесії не потрапляють: їх вмикають в акаунті на claude.ai/customize/plugins. Тому цей репозиторій — маркетплейс (`.claude-plugin/marketplace.json`) з двома плагінами: `plugins/agent` і `plugins/sure` (нижче). У `agent`:
+Плагіни, встановлені на комп'ютері, у хмарні сесії не потрапляють: їх вмикають в акаунті на claude.ai/customize/plugins. Тому цей репозиторій — маркетплейс (`.claude-plugin/marketplace.json`) з трьома плагінами: `plugins/agent`, `plugins/sure` і `plugins/silpo` (нижче). У `agent`:
 
 - `instructions.md`: інструкції агента (замість `payload/AGENTS.md` контейнера); хук `SessionStart` виводить їх у контекст сесії.
 - `skills/`: `grilling`, `grill-me`, `tdd`, `diagnosing-bugs`, `codebase-design`, `code-review`, переписані під інструменти Claude Code. Контейнерна копія живе до видалення контейнера.
@@ -130,9 +130,19 @@ DO ставить alarm на межу строку входу мінус 3 дн�
 На claude.ai, робить лише власник:
 
 1. Середовище Default: змінна `AGENT_URL=https://<агент>` (без `/` в кінці) для хука `Stop`. Network secret `x-secret` на хост воркера вже є; `CLOUD_HOOK_URL` можна прибрати.
-2. claude.ai/customize/plugins → додати маркетплейс `vichnyi-myzuka/voice-notes-worker` → увімкнути `agent` і, за бажання, `sure`. Діє для нових сесій.
+2. claude.ai/customize/plugins → додати маркетплейс `vichnyi-myzuka/voice-notes-worker` → увімкнути `agent` і, за бажання, `sure` та `silpo`. Діє для нових сесій.
 
 Перевірено в хмарі: інструкції (`SessionStart`), скіли обох плагінів, запобіжник і хук `Stop` працюють.
+
+## Сільпо: плагін через воркер
+
+Той самий проксі, що й для Sure: плагін `silpo` (скіл `groceries`) → `/device/cloud/mcp/silpo` з `x-secret` → `https://mcp.silpo.ua/mcp` з токеном власника. Для застосунку Claude є `/mcp/silpo` за Access, але окремий конектор не налаштовано.
+
+Вхід окремий від контейнера: власник один раз відкриває `https://<агент>/api/cloud/silpo/login` (за Access). Клієнт OAuth і токени лежать у DO `CloudLog`, access-токен воркер оновлює сам. Без входу проксі відповідає 503 з адресою входу. Старий `/silpo/login` лишається для контейнера й зникне разом із ним.
+
+Компроміс із `x-secret` той самий, що в Sure: будь-яка сесія середовища технічно дістане до Сільпо. «Лише читання» тут правило скіла, а не обмеження проксі.
+
+У хмарі ще не перевірено.
 
 ## Звіти: артефакти замість `publish`
 

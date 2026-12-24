@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { tgSendMessage } from "@voice-notes/core";
 import type { ChatEnv } from "../../env";
 import type { AgentStatus, CloudSessions } from "../../domain/agent";
+import { CLOUD_SILPO_PATH, silpoLogin } from "../logins";
 import { ApiError, ClaudeAccount, loginReminder, type AuthStatus, type NewSessionInput, type SessionEvent, type SessionState } from "./account";
 
 export type { AuthStatus, NewSessionInput, RefreshNote, SessionEvent, SessionState } from "./account";
@@ -9,7 +10,8 @@ export type { AuthStatus, NewSessionInput, RefreshNote, SessionEvent, SessionSta
 // СПАЙК (docs/cloud-sessions.md): Durable Object хмарних сесій Claude, один екземпляр (`cloud`) на воркер.
 // 1. Журнал подій: запуски (маршрут чи API) і хуки `Stop` приходять у різні ізоляти, пам'ять ізолята їх не зводить (хвіст з MAX_EVENTS).
 // 2. Власний вхід воркера в claude.ai (ClaudeAccount) і звичайні сесії через HTTP API. Токени не покидають DO.
-// 3. Alarm: нагадування власникові в Telegram за REMIND_BEFORE_MS до кінця строку входу.
+// 3. Вхід у Сільпо для MCP хмарних сесій (назовні йде лише короткий access-токен для проксі interface/cloud/mcp.ts).
+// 4. Alarm: нагадування власникові в Telegram за REMIND_BEFORE_MS до кінця строку входу.
 export type CloudEvent = {
 	type: "fire" | "hook";
 	at: number;
@@ -36,15 +38,25 @@ export interface CloudAccountApi {
 	events(sessionId: string): Promise<{ events: SessionEvent[]; hasMore?: boolean }>;
 }
 
+// Вхід у Сільпо (сторінка /api/cloud/silpo/login) і токен для проксі MCP
+export interface CloudSilpo {
+	silpoLoginUrl(origin: string): Promise<string>;
+	silpoCallback(code: string, state: string): Promise<boolean>;
+	silpoToken(): Promise<string | undefined>;
+}
+
 const MAX_EVENTS = 50;
 const KEY = "events";
 
-export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "TG_OWNER_ID">> implements CloudLogStore, CloudAccountApi {
+export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "TG_OWNER_ID">> implements CloudLogStore, CloudAccountApi, CloudSilpo {
 	#account = new ClaudeAccount({
 		get: (k) => this.ctx.storage.get(`account:${k}`),
 		put: (k, v) => this.ctx.storage.put(`account:${k}`, v),
 		delete: (k) => this.ctx.storage.delete(`account:${k}`),
 	});
+
+	#silpo = silpoLogin(this.ctx.storage, `${CLOUD_SILPO_PATH}callback`);
+	#silpoFresh?: Promise<string | undefined>;
 
 	async add(event: CloudEvent): Promise<void> {
 		const events = (await this.ctx.storage.get<CloudEvent[]>(KEY)) ?? [];
@@ -113,6 +125,21 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "TG_OWNE
 		return this.#account.archive(sessionId);
 	}
 
+	silpoLoginUrl(origin: string) {
+		return this.#silpo.loginUrl(origin);
+	}
+	silpoCallback(code: string, state: string) {
+		return this.#silpo.callback(code, state);
+	}
+	// Одне оновлення на раз: сесія шле кілька запитів MCP паралельно, а refresh-токен може ротуватися
+	silpoToken() {
+		this.#silpoFresh ??= this.#silpo
+			.accessToken()
+			.then((t) => t?.access)
+			.finally(() => (this.#silpoFresh = undefined));
+		return this.#silpoFresh;
+	}
+
 	async alarm(): Promise<void> {
 		const status = await this.#account.status();
 		const { text } = loginReminder(status, Date.now(), await this.#loginLink());
@@ -159,7 +186,7 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 	};
 }
 
-export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & CloudAccountApi {
+export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & CloudAccountApi & CloudSilpo {
 	const stub = ns.get(ns.idFromName("cloud"));
 	return {
 		add: (e) => stub.add(e),
@@ -173,5 +200,8 @@ export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & 
 		send: (id, text) => stub.send(id, text) as Promise<unknown>,
 		session: (id) => stub.session(id),
 		events: (id) => stub.events(id),
+		silpoLoginUrl: (origin) => stub.silpoLoginUrl(origin),
+		silpoCallback: (code, state) => stub.silpoCallback(code, state),
+		silpoToken: () => stub.silpoToken(),
 	};
 }
