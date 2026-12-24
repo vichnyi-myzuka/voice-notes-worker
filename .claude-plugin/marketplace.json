@@ -8,7 +8,12 @@
     {
       "name": "agent",
       "source": "./plugins/agent",
-      "description": "Інструкції агента, скіли робочого процесу, хук Stop на воркер, запобіжник від мержу, MCP Sure через воркер"
+      "description": "Інструкції агента, скіли робочого процесу, хук Stop на воркер, запобіжник від мержу"
+    },
+    {
+      "name": "sure",
+      "source": "./plugins/sure",
+      "description": "Фінанси власника (Sure): скіл finance до конектора Sure на claude.ai"
     }
   ]
 }

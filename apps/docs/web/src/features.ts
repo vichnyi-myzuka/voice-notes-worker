@@ -91,7 +91,7 @@ export const categories: FeatureCategory[] = [
 			done("Вибір моделі", "Opus, Sonnet чи Haiku за фразою власника або командою /model."),
 			done("Процес перед кодом", "Агент спершу досліджує, «грилить» ідею й погоджує план, тоді реалізує; скіли grilling, grill-me, tdd, diagnosing-bugs, codebase-design, code-review."),
 			done("Затримки", "Рядки latency у логах дають хронологію запиту."),
-			{ name: "Плагін для хмарних сесій", text: "Інструкції, скіли, хук Stop, заборона мержу й MCP Sure для сесій Claude в усіх репозиторіях; ще не перевірено в хмарі.", status: "wip" },
+			{ name: "Плагін для хмарних сесій", text: "Інструкції, скіли, хук Stop, заборона мержу й push у main для сесій Claude в усіх репозиторіях; ще не перевірено в хмарі.", status: "wip" },
 			{ name: "Керовані боти Telegram", text: "PoC /newbot і вебхук /managed/<id>: бот на проєкт замість тем; сесій у ботах ще немає.", status: "wip" },
 			{ name: "Спільний контекст проєкту", text: "Ідея: context.md і знання проєкту в R2, спільні для сесій бота-проєкту; не реалізовано (docs/agent-project-context.md).", status: "planned" },
 		],
@@ -129,6 +129,7 @@ export const categories: FeatureCategory[] = [
 		page: "sites",
 		features: [
 			done("Sure", "Особисті фінанси: транзакції, рахунки, бюджети."),
+			{ name: "Sure у хмарних сесіях", text: "Конектор claude.ai на /mcp/sure зі входом через Cloudflare Access і скіл finance. Ще не перевірено на claude.ai.", status: "wip" },
 			done("Сільпо", "Замовлення, чеки, товари; лише читання."),
 			done("Google Calendar", "Розклад і події."),
 			done("Cloudflare", "Акаунт Cloudflare лише для читання."),
