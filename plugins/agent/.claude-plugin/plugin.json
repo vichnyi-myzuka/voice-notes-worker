@@ -1,6 +1,6 @@
 {
   "name": "agent",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Агент власника в хмарних сесіях Claude Code: інструкції (хук SessionStart), скіли grilling/tdd/diagnosing-bugs/codebase-design/code-review, хук Stop на воркер агента, заборона мержу й push у main",
   "author": {
     "name": "vichnyi-myzuka"
