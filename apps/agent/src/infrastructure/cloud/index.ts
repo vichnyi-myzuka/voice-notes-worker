@@ -3,8 +3,10 @@ import { tgSendMessage } from "@voice-notes/core";
 import type { ChatEnv } from "../../env";
 import type { AgentStatus, CloudSessions } from "../../domain/agent";
 import { CLOUD_SILPO_PATH, silpoLogin } from "../logins";
+import type { ProjectChat, ProjectsProbe } from "./projects";
 import { ApiError, ClaudeAccount, loginReminder, pendingAsk, type AuthStatus, type NewSessionInput, type SessionEvent, type SessionState } from "./account";
 
+export type { ProjectChat, ProjectsProbe } from "./projects";
 export type { AuthStatus, NewSessionInput, RefreshNote, SessionEvent, SessionState } from "./account";
 
 // СПАЙК (docs/cloud-sessions.md): Durable Object хмарних сесій Claude, один екземпляр (`cloud`) на воркер.
@@ -38,6 +40,8 @@ export interface CloudAccountApi {
 	session(sessionId: string): Promise<SessionState>;
 	answer(sessionId: string, requestId: string, allow: boolean): Promise<"ok" | "stale" | "unsupported">;
 	events(sessionId: string): Promise<{ events: SessionEvent[]; hasMore?: boolean }>;
+	projects(): Promise<ProjectsProbe>;
+	projectChat(sessionId: string): Promise<ProjectChat>;
 }
 
 // Вхід у Сільпо (сторінка /api/cloud/silpo/login) і токен для проксі MCP
@@ -110,6 +114,12 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	}
 	answer(sessionId: string, requestId: string, allow: boolean) {
 		return this.#account.answer(sessionId, requestId, allow);
+	}
+	projects() {
+		return this.#account.projects();
+	}
+	projectChat(sessionId: string) {
+		return this.#account.projectChat(sessionId);
 	}
 	listSessions(limit: number) {
 		return this.#account.listSessions(limit);
@@ -222,6 +232,8 @@ export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & 
 		session: (id) => stub.session(id),
 		answer: (id, requestId, allow) => stub.answer(id, requestId, allow),
 		events: (id) => stub.events(id),
+		projects: () => stub.projects(),
+		projectChat: (id) => stub.projectChat(id),
 		silpoLoginUrl: (origin) => stub.silpoLoginUrl(origin),
 		silpoCallback: (code, state) => stub.silpoCallback(code, state),
 		silpoToken: () => stub.silpoToken(),

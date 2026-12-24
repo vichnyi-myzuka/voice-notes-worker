@@ -2,6 +2,7 @@
 // API хмарних сесій, яким користується CLI `claude`. Формати записано з трафіку й коду CLI 2.1.318: можуть змінитися без попередження.
 // Токени живуть лише в сховищі Durable Object і назовні (у відповіді API воркера) не віддаються.
 import type { CloudAsk } from "../../domain/agent";
+import { groupProjects, projectChat, type ProjectChat, type ProjectsProbe } from "./projects";
 
 // Константи CLI (`claude`): клієнт OAuth, сторінка входу claude.ai, обмін і оновлення токена, сторінка з кодом для ручного вставлення
 export const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -216,6 +217,20 @@ export class ClaudeAccount {
 			.map((x) => sessionState(x.response_shape ?? (x as Record<string, unknown>)))
 			.filter((s) => s.id && s.status !== "archived")
 			.slice(0, limit);
+	}
+
+	// СПАЙК: проєкти серед останніх 100 сесій акаунта (той самий запит, що в listSessions, але з усіма полями для групування)
+	async projects(): Promise<ProjectsProbe> {
+		const t = await this.tokens();
+		const raw = await this.#json<{ data?: Record<string, unknown>[] }>("GET", "/v1/code/sessions?limit=100", t, { platform: "claude_code_sdk" });
+		return groupProjects((raw.data ?? []).map((x) => (x.response_shape as Record<string, unknown> | undefined) ?? x));
+	}
+
+	// СПАЙК: що координатор проєкту писав останнім (останні 100 подій його сесії)
+	async projectChat(sessionId: string): Promise<ProjectChat> {
+		const t = await this.tokens();
+		const raw = await this.#json<{ data?: Parameters<typeof projectChat>[0] }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events?limit=100&sort_order=desc`, t, { platform: "claude_code_sdk" });
+		return projectChat(raw.data ?? []);
 	}
 
 	// Архівувати сесію (як «Archive» у застосунку; 409 — уже архівована)
