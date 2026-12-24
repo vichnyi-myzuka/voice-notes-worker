@@ -32,6 +32,7 @@ export interface CloudAccountApi {
 	authStatus(origin?: string): Promise<AuthStatus>;
 	refreshNow(): Promise<AuthStatus>;
 	logout(): Promise<void>;
+	remindTest(): Promise<void>;
 	createSession(input: NewSessionInput): Promise<{ id?: string; raw: unknown }>;
 	send(sessionId: string, text: string): Promise<unknown>;
 	session(sessionId: string): Promise<SessionState>;
@@ -49,7 +50,7 @@ export interface CloudSilpo {
 const MAX_EVENTS = 50;
 const KEY = "events";
 
-export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "TG_OWNER_ID">> implements CloudLogStore, CloudAccountApi, CloudSilpo {
+export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_BOT_TOKEN" | "TG_OWNER_ID">> implements CloudLogStore, CloudAccountApi, CloudSilpo {
 	#account = new ClaudeAccount({
 		get: (k) => this.ctx.storage.get(`account:${k}`),
 		put: (k, v) => this.ctx.storage.put(`account:${k}`, v),
@@ -147,9 +148,22 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "TG_OWNE
 	async alarm(): Promise<void> {
 		const status = await this.#account.status();
 		const { text } = loginReminder(status, Date.now(), await this.#loginLink());
-		if (text && this.env.BOT_TOKEN && this.env.TG_OWNER_ID) await tgSendMessage({ BOT_TOKEN: this.env.BOT_TOKEN }, this.env.TG_OWNER_ID, text);
-		else if (text) console.log("cloud login reminder (no BOT_TOKEN/TG_OWNER_ID):", text);
+		// Спершу наступний alarm: збій Telegram не має обірвати нагадування назавжди
 		await this.#schedule(status);
+		if (text) await this.#notify(text);
+	}
+
+	// Перевірка, що нагадування доходить: шле його зараз, із поточним строком входу
+	async remindTest(): Promise<void> {
+		const { refreshExpiresAt } = await this.#account.status();
+		const until = refreshExpiresAt ? `діє до ${new Date(refreshExpiresAt).toISOString().slice(0, 10)}` : "немає";
+		await this.#notify(`🔑 Перевірка нагадування: вхід воркера в claude.ai ${until}. Новий вхід: ${await this.#loginLink()}`);
+	}
+
+	async #notify(text: string): Promise<void> {
+		const token = this.env.NOTES_BOT_TOKEN ?? this.env.BOT_TOKEN;
+		if (!token || !this.env.TG_OWNER_ID) throw new Error("немає NOTES_BOT_TOKEN чи TG_OWNER_ID для нагадування");
+		await tgSendMessage({ BOT_TOKEN: token }, this.env.TG_OWNER_ID, text);
 	}
 
 	async #schedule(status: AuthStatus): Promise<void> {
@@ -202,6 +216,7 @@ export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & 
 		authStatus: (origin) => stub.authStatus(origin),
 		refreshNow: () => stub.refreshNow(),
 		logout: () => stub.logout(),
+		remindTest: () => stub.remindTest(),
 		createSession: (input) => stub.createSession(input) as Promise<{ id?: string; raw: unknown }>,
 		send: (id, text) => stub.send(id, text) as Promise<unknown>,
 		session: (id) => stub.session(id),

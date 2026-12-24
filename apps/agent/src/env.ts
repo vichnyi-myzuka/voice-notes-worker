@@ -37,6 +37,7 @@ export interface ContainerEnv {
 // Чат з агентом у Telegram (окремий бот): токен, секрет вебхука, єдиний дозволений користувач. Whisper — через Workers AI.
 export interface ChatEnv {
 	BOT_TOKEN?: string;
+	NOTES_BOT_TOKEN?: string; // токен бота нотаток: ним іде нагадування про вхід у claude.ai (без нього — BOT_TOKEN старого бота агента)
 	TG_WEBHOOK_SECRET?: string;
 	TG_OWNER_ID?: string;
 	SHORTCUT_SECRET?: string; // секрет (заголовок x-secret) для POST /shortcut: запис з iPhone Shortcut → сесія агента
