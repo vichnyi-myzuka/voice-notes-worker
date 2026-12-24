@@ -59,10 +59,13 @@ export async function route(req: Request, builder: () => Builder): Promise<Respo
 
 const text = (r: Reply) => new Response(r.text, { status: r.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 
+// Збирач за прив'язкою воркера: для хмарних сесій (interface/cloud/firmware.ts) і для перехоплених запитів контейнера.
+export const firmware = (env: Pick<FirmwareEnv, "FIRMWARE_BUILDER">) => (req: Request) => route(req, () => env.FIRMWARE_BUILDER.getByName(BUILDER));
+
 // Обробник перехоплених запитів контейнера сесій до http://firmware.build.
 export class FirmwareBuild extends WorkerEntrypoint<FirmwareEnv & GithubEnv> {
 	fetch(req: Request): Promise<Response> {
-		return route(req, () => this.env.FIRMWARE_BUILDER.getByName(BUILDER));
+		return firmware(this.env)(req);
 	}
 }
 
