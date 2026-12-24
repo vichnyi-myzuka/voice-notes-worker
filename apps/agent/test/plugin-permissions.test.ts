@@ -40,12 +40,4 @@ describe("автодозволи плагінів", () => {
 		expect(decisions("sure", "mcp__other__get_transactions")).toEqual([]);
 		expect(decisions("silpo", "Bash", { command: "ls" })).toEqual([]);
 	});
-
-	it("публікація артефакту: лише відомі поля", () => {
-		const publish = "mcp__claude-artifacts__publish_files";
-		const page = { files: [{ as: "index.html", uri: "artifact-file://a/b" }], icon: "chart", slug: "s", title: "Звіт" };
-		expect(decisions("agent", publish, page)).toEqual(["allow"]);
-		expect(decisions("agent", publish, { ...page, capabilities: ["downloads"] })).toEqual([]);
-		expect(decisions("agent", "mcp__claude-artifacts__publish_version", page)).toEqual([]);
-	});
 });

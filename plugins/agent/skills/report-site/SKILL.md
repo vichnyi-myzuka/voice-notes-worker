@@ -9,7 +9,7 @@ Publish pages with the `Artifact` tool or, in cloud sessions, `mcp__claude-artif
 
 1. Read `${CLAUDE_SKILL_DIR}/starter.html` with the `Read` tool and create your page in the scratchpad directory with the `Write` tool. Do not use `cp`, `cat` or other shell commands for this: they stop the session on a permission prompt. The starter is a working example with KPI cards, a column chart, a bar list and a table.
 2. Replace the data and the blocks with the ones the task needs; remove every sample value. Embed the data already aggregated (totals, averages, top lists), not thousands of raw rows.
-3. Publish it, and put the URL in the final message. After changes publish the same artifact again: the URL stays.
+3. Publish it (Claude asks the owner to approve this in the app), and put the URL in the final message. After changes publish the same artifact again: the URL stays.
 
 ## Visual rules
 
