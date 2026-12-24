@@ -28,9 +28,70 @@ export function threadIds(events: ProjectEvent[], coordinator: string): string[]
 	return [...ids];
 }
 
+// Завершена (resolved) чи відкрита гілка: у стані сесії цього нема, лише сліди в подіях. at — секунди; діє найновіша позначка,
+// а в ту саму секунду завершення (гілка завершує себе вже після повідомлення, що її розбудило).
+export type Mark = { at: number; resolved: boolean };
+export const newest = (...marks: (Mark | undefined)[]) =>
+	marks.reduce((a, b) => (!a || (b && (b.at > a.at || (b.at === a.at && b.resolved))) ? b ?? a : a), undefined);
+
+// Гілка очима координатора за її номером cmsg_…: сесія й позначка, коли вони відомі
+export type ThreadNotes = Record<string, { id?: string; mark?: Mark }>;
+
+const seconds = (iso: string | undefined) => Math.floor(Date.parse(iso ?? "") / 1000) || 0;
+const WAKE_THREAD = /<thread ts="(cmsg_\w+)"([^>]*)>(.*?)<\/thread>/gs;
+const WAKE_SESSION = /\bsession_id="(?:cse|session)_(\w+)"|<message [^>]*\bfrom="agent"[^>]*\bauthor-id="(?:cse|session)_(\w+)"/;
+const HUMAN = /<message [^>]*\bfrom="human"[^>]*\bsent-at="([^"]+)"/g;
+const LISTED = /(?:"resolved":\s*(true|false),\s*(?:"resolved_at":\s*"([^"]+)",\s*)?)?"session_id":\s*"(?:cse|session)_(\w+)"[^{}]*"thread_id":\s*"(cmsg_\w+)"/g;
+
+// Доповнює нотатки подіями координатора: хто яка гілка, що завершив власник (пробудження), сам координатор (set_thread_resolved)
+// і що показав list_threads; message_thread відкриває гілку знову. own — події самої гілки: лише власне завершення й повідомлення людини.
+export function threadNotes(events: ProjectEvent[], saved: ThreadNotes = {}, own = false): ThreadNotes {
+	const notes = structuredClone(saved);
+	const calls = new Map<string, string>(); // id виклику → інструмент
+	const note = (key: string, resolved: boolean, at: number) => void (notes[key] = { ...notes[key], mark: newest(notes[key]?.mark, { at, resolved }) });
+	let clock = 0;
+	for (const e of newestFirst(events).reverse()) {
+		clock = seconds(e.payload?.timestamp ?? e.created_at) || clock;
+		const content = e.payload?.message?.content;
+		if (e.payload?.type === "assistant") {
+			for (const b of list(content)) {
+				if (b?.type !== "tool_use" || !b.id) continue;
+				calls.set(b.id, b.name?.split("__").at(-1) ?? "");
+				if (!own && b.name?.endsWith("__message_thread") && str(b.input?.thread_id)) note(str(b.input?.thread_id), false, clock);
+			}
+		}
+		if (e.payload?.type !== "user") continue;
+		for (const b of list(content)) {
+			if (b?.type !== "tool_result") continue;
+			const text = plain(b.content);
+			const call = calls.get(b.tool_use_id ?? "");
+			if (call === "set_thread_resolved") {
+				const m = /"thread_id":\s*"(cmsg_\w+)",\s*"resolved":\s*(true|false)(?:,\s*"resolved_at":\s*"([^"]+)")?/.exec(text);
+				if (m) note(m[1], m[2] === "true", (m[2] === "true" && seconds(m[3])) || clock);
+			}
+			if (own) continue;
+			for (const [, resolved, at, id, key] of text.matchAll(LISTED)) {
+				notes[key] = { ...notes[key], id: `session_${id}` };
+				if (call === "list_threads") note(key, resolved === "true", (resolved === "true" && seconds(at)) || clock);
+			}
+		}
+		const wake = plain(typeof content === "string" ? content : "");
+		if (!wake.startsWith("<wake")) continue;
+		clock = seconds(/ current-time="([^"]+)"/.exec(wake)?.[1]) || clock;
+		for (const [, key, attrs, body] of wake.matchAll(WAKE_THREAD)) {
+			const id = WAKE_SESSION.exec(attrs + body);
+			if (id && !own) notes[key] = { ...notes[key], id: `session_${id[1] ?? id[2]}` };
+			for (const m of body.matchAll(HUMAN)) note(key, false, seconds(m[1]));
+			const said = /<system-note>[^<]*the person (resolved|reopened) this thread/.exec(wake)?.[1];
+			if (said && !body.trim()) note(key, said === "resolved", clock);
+		}
+	}
+	return notes;
+}
+
 export type Card = { id: string; rev: number; question: string; options: { label: string; description?: string }[] };
 // Прочитане з подій гілки: seq — найновіша врахована подія
-export type ThreadLog = { seq: number; post?: ProjectPost; card?: Card };
+export type ThreadLog = { seq: number; post?: ProjectPost; card?: Card; mark?: Mark };
 
 // Позначка в нашій відповіді на картку: з нею картка для диктофона вже закрита, хоч Claude ще не встиг її прибрати
 const answered = (id: string) => `картка=${id}`;
@@ -69,7 +130,8 @@ export function advance(saved: ThreadLog | undefined, events: ProjectEvent[]): T
 	const open = [...kept, ...[...cards].flatMap(([call, card]) => (posted.has(call) ? [{ ...card, id: posted.get(call)! }] : []))].filter((c) => !closed.has(c.id));
 	const card = open.sort((a, b) => b.rev - a.rev)[0];
 	const post = lastPost(events) ?? saved?.post;
-	return { seq: Math.max(saved?.seq ?? 0, ...seqs), ...(post && { post }), ...(card && { card }) };
+	const mark = newest(saved?.mark, ...Object.values(threadNotes(events, {}, true)).map((n) => n.mark));
+	return { seq: Math.max(saved?.seq ?? 0, ...seqs), ...(post && { post }), ...(card && { card }), ...(mark && { mark }) };
 }
 
 // Номер запиту для диктофона: з новим повідомленням після картки він інший, бо текст на екрані теж змінився

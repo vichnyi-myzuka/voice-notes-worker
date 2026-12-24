@@ -4,7 +4,7 @@ import { CloudDevice, askRev, toDeviceId } from "../src/application/device";
 import type { CloudSessions, CloudThread } from "../src/domain/agent";
 import type { Env } from "../src/env";
 import { ClaudeAccount, threadAsk, type Storage } from "../src/infrastructure/cloud/account";
-import { advance, cardMessage, cardRequestId, threadIds, threadMessage } from "../src/infrastructure/cloud/threads";
+import { advance, cardMessage, cardRequestId, threadIds, threadMessage, threadNotes } from "../src/infrastructure/cloud/threads";
 import { handleDevice } from "../src/interface/device";
 
 vi.mock("../../../packages/core/src/infrastructure/security", () => ({ safeEqual: async (a: string, b: string) => a === b }));
@@ -62,6 +62,37 @@ describe("гілки: розбір подій", () => {
 	});
 });
 
+const T = (sec: number) => `2026-12-24T08:00:${String(sec).padStart(2, "0")}Z`;
+const at = (sec: number) => Date.parse(T(sec)) / 1000;
+const closedByPerson = (n: number, key: string) => user(n, `<wake reason="thread-activity" current-time="${T(n)}">\n  <project id="chan_1" type="project">\n    <thread ts="${key}"></thread>\n  </project>\n  <system-note>For your information only: the person resolved this thread themselves. Do not bring up its open questions unless they ask, write in it or reopen it.</system-note>\n</wake>`);
+const says = (n: number, key: string, from: "human" | "agent", id = "") => user(n, `<wake reason="mention" current-time="${T(n)}"><project id="chan_1"><thread ts="${key}"><message trigger="true" from="${from}" author-id="${cse(id)}" id="cmsg_m" sent-at="${T(n)}">текст</message></thread></project></wake>`);
+const resolve = (n: number, key: string, resolved = true) => [tool(n, "set_thread_resolved", { resolved }), result(n + 1, `t${n}`, `{"thread_id":"${key}","resolved":${resolved}${resolved ? `,"resolved_at":"${T(n)}"` : ""},"transitioned":true}`)];
+const listed = (n: number, ...rows: [id: string, key: string, resolvedAt?: number][]) => [
+	tool(n, "list_threads", {}),
+	result(n + 1, `t${n}`, JSON.stringify({ sessions: rows.map(([id, key, r]) => ({ last_activity_at: T(0), pull_requests: [{ number: 1 }], ...(r !== undefined && { resolved: true, resolved_at: T(r) }), session_id: cse(id), state: "done", thread_id: key, title: "x" })) })),
+];
+
+describe("гілки: завершені", () => {
+	it("власник, координатор і list_threads завершують; message_thread, людина й новий list_threads відкривають", () => {
+		const notes = threadNotes([says(1, "cmsg_1", "agent", A), closedByPerson(2, "cmsg_1"), ...listed(3, [B, "cmsg_2", 1], [C, "cmsg_3"])]);
+		expect(notes).toEqual({ cmsg_1: { id: A, mark: { at: at(2), resolved: true } }, cmsg_2: { id: B, mark: { at: at(1), resolved: true } }, cmsg_3: { id: C, mark: { at: at(2), resolved: false } } });
+		expect(threadNotes(resolve(5, "cmsg_3"), notes).cmsg_3.mark).toEqual({ at: at(5), resolved: true });
+		const stamped = (e: ReturnType<typeof tool>, sec: number) => ({ ...e, created_at: T(sec) });
+		expect(threadNotes([stamped(tool(9, "message_thread", { thread_id: "cmsg_1" }), 9)], notes).cmsg_1.mark?.resolved).toBe(false);
+		expect(threadNotes([says(9, "cmsg_1", "human")], notes).cmsg_1.mark?.resolved).toBe(false);
+		// Повідомлення самого Claude після завершення гілку не відкриває
+		expect(threadNotes([says(9, "cmsg_1", "agent", A)], notes).cmsg_1.mark?.resolved).toBe(true);
+	});
+
+	it("гілка завершує себе в ту саму секунду, що й відповідь людини; чужі гілки й показаний текст не рахуються", () => {
+		expect(advance(undefined, [says(4, "cmsg_1", "human"), ...resolve(4, "cmsg_1")]).mark).toEqual({ at: at(4), resolved: true });
+		const noise = [...listed(6, [B, "cmsg_2", 1]), tool(8, "Bash", {}), result(9, "t8", `{"thread_id":"cmsg_1","resolved":true,"resolved_at":"${T(9)}"}`)];
+		expect(advance(undefined, noise).mark).toBeUndefined();
+		const log = advance(undefined, resolve(4, "cmsg_1"));
+		expect(advance(log, [says(9, "cmsg_1", "human")]).mark?.resolved).toBe(false);
+	});
+});
+
 describe("гілки: сховище й API", () => {
 	function setup() {
 		const map = new Map<string, unknown>([["tokens", { access: "a", refresh: "r", expiresAt: 9e15, scope: "s", obtainedAt: 0 }], ["projects", [{ id: P, name: "Recorder" }]]]);
@@ -92,6 +123,26 @@ describe("гілки: сховище й API", () => {
 		expect((await s.account.threads(P)).map((t) => t.state.id)).toEqual([A]);
 		await s.account.removeProject(P);
 		expect([...s.map.keys()].filter((k) => k.startsWith("thread"))).toEqual([]);
+	});
+
+	it("завершені не показуються й не займають місця, а відкрита знову повертається", async () => {
+		const s = setup();
+		const many = Array.from({ length: 12 }, (_, i) => `session_01Resolved${i + 10}`);
+		s.events[P] = listed(20, ...many.map((id, i): [string, string, number] => [id, `cmsg_r${i}`, 10]), [A, "cmsg_a"], [B, "cmsg_b"]).reverse();
+		for (const id of [...many, A, B]) s.states[id] = { status_bucket: "completed", last_event_at: "1" };
+		// Гілка B завершила себе сама, а list_threads був раніше
+		s.events[B] = resolve(40, "cmsg_b");
+		const shown = async () => (await s.account.threads(P)).map((t) => t.state.id);
+		expect(await shown()).toEqual([A]);
+		// Подія зникла з останніх 100, а позначка лишилась
+		s.events[P] = [];
+		expect(await shown()).toEqual([A]);
+		// Людина пише в завершену гілку, та працює: координатор про це ще не знає
+		s.states[many[0]] = { status_bucket: "working", last_event_at: "2" };
+		s.events[many[0]] = [says(50, "cmsg_r0", "human")];
+		s.pass(30_000);
+		await shown();
+		await vi.waitFor(async () => expect((await shown()).sort()).toEqual([many[0], A].sort()));
 	});
 
 	it("події гілки читаються, лише коли в ній щось сталося; гілка, що працює, для списку їх не потребує", async () => {
