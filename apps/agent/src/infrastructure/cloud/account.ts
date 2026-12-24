@@ -185,6 +185,22 @@ export class ClaudeAccount {
 		});
 	}
 
+	// Відповідь на запит дозволу (Allow / Deny) — подія control_response, як у stream-json протоколі Claude Code. Дозвіл одноразовий і лише
+	// на той запит, який бачила людина: якщо його вже закрито чи сесія питає інше — "stale", нічого не шлемо.
+	// Питання з варіантами (AskUserQuestion) так не дозволяємо: йому потрібна відповідь, а не згода.
+	async answer(sessionId: string, requestId: string, allow: boolean): Promise<"ok" | "stale" | "unsupported"> {
+		const pending = (await this.session(sessionId)).requiresAction.map((a) => a as { request_id?: string; tool_name?: string; input?: unknown }).find((a) => a.request_id === requestId);
+		if (!pending) return "stale";
+		if (allow && pending.tool_name === "AskUserQuestion") return "unsupported";
+		const response = allow ? { behavior: "allow", updatedInput: pending.input ?? {} } : { behavior: "deny", message: "Власник відхилив запит" };
+		const t = await this.tokens();
+		await this.#json("POST", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events`, t, {
+			platform: "claude_code_sdk",
+			body: { events: [{ payload: { uuid: crypto.randomUUID(), session_id: sessionId, type: "control_response", response: { subtype: "success", request_id: requestId, response } } }] },
+		});
+		return "ok";
+	}
+
 	// Стан сесії: відповідь лежить у `response_shape`; лишаємо те, що читає людина (без config, де системний промпт сесії)
 	async session(sessionId: string): Promise<SessionState> {
 		const t = await this.tokens();

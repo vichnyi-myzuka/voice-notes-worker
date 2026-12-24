@@ -51,6 +51,17 @@ describe("хмарний спайк", () => {
 		expect(log.events.at(-1)).toMatchObject({ ref: undefined, sinceFireMs: undefined });
 	});
 
+	it("відповідь на запит дозволу: лише JSON з явним allow, чужий запит → 409", async () => {
+		const answer = vi.fn(async (_id: string, requestId: string) => (requestId === "r1" ? "ok" : "stale"));
+		const post = (body: string, type = "application/json") => handleCloud(req("/api/cloud/sessions/session_1/answer", { method: "POST", body, headers: { "content-type": type } }), env, fakeLog(), { answer } as unknown as CloudAccountApi);
+		expect((await post('{"request_id":"r1"}')).status).toBe(400);
+		expect((await post('{"request_id":"r1","allow":true}', "text/plain")).status).toBe(400);
+		expect(answer).not.toHaveBeenCalled();
+		expect((await post('{"request_id":"r1","allow":true}')).status).toBe(200);
+		expect(answer).toHaveBeenCalledWith("session_1", "r1", true);
+		expect((await post('{"request_id":"old","allow":false}')).status).toBe(409);
+	});
+
 	it("вхід у Сільпо: редірект на сторінку Сільпо, чужий state і збій не підключають", async () => {
 		const silpo = {
 			silpoLoginUrl: vi.fn(async () => "https://mcp.silpo.ua/authorize?x=1"),

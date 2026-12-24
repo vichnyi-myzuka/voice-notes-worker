@@ -128,6 +128,29 @@ describe("сесії через HTTP API", () => {
 		await expect(account.send("session_1", "ще")).rejects.toThrow(/404/);
 	});
 
+	it("answer відповідає лише на поточний запит, дозвіл повертає той самий input", async () => {
+		const { account } = await loggedIn();
+		const pending = { request_id: "r1", tool_name: "Bash", input: { command: "ls" } };
+		const state = (actions: unknown[]) => stubFetch((url) => Response.json(url.endsWith("/events") ? {} : { response_shape: { id: "session_1", requires_action_details_list: actions } }));
+		const sent = (calls: { url: string; init: RequestInit }[]) => calls.filter((c) => c.url.endsWith("/events")).map((c) => JSON.parse(c.init.body as string).events[0].payload);
+
+		let calls = state([pending]);
+		expect(await account.answer("session_1", "r1", true)).toBe("ok");
+		expect(sent(calls)).toMatchObject([{ type: "control_response", response: { subtype: "success", request_id: "r1", response: { behavior: "allow", updatedInput: { command: "ls" } } } }]);
+
+		calls = state([pending]);
+		expect(await account.answer("session_1", "r1", false)).toBe("ok");
+		expect(sent(calls)[0].response.response.behavior).toBe("deny");
+
+		calls = state([pending]);
+		expect(await account.answer("session_1", "old", true)).toBe("stale");
+		expect(sent(calls)).toEqual([]);
+
+		calls = state([{ ...pending, tool_name: "AskUserQuestion" }]);
+		expect(await account.answer("session_1", "r1", true)).toBe("unsupported");
+		expect(sent(calls)).toEqual([]);
+	});
+
 	it("session розгортає response_shape і не віддає config із системним промптом", async () => {
 		const { account } = await loggedIn();
 		stubFetch(() => Response.json({ response_shape: { id: "session_1", status_bucket: "completed", worker_status: "idle", status_line: "відповіла «два»", config: { append_system_prompt: "секретний промпт" }, requires_action_details_list: [] } }));

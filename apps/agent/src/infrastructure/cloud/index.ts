@@ -35,6 +35,7 @@ export interface CloudAccountApi {
 	createSession(input: NewSessionInput): Promise<{ id?: string; raw: unknown }>;
 	send(sessionId: string, text: string): Promise<unknown>;
 	session(sessionId: string): Promise<SessionState>;
+	answer(sessionId: string, requestId: string, allow: boolean): Promise<"ok" | "stale" | "unsupported">;
 	events(sessionId: string): Promise<{ events: SessionEvent[]; hasMore?: boolean }>;
 }
 
@@ -105,6 +106,9 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "TG_OWNE
 	}
 	events(sessionId: string) {
 		return this.#account.events(sessionId);
+	}
+	answer(sessionId: string, requestId: string, allow: boolean) {
+		return this.#account.answer(sessionId, requestId, allow);
 	}
 	listSessions(limit: number) {
 		return this.#account.listSessions(limit);
@@ -199,6 +203,7 @@ export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & 
 		createSession: (input) => stub.createSession(input) as Promise<{ id?: string; raw: unknown }>,
 		send: (id, text) => stub.send(id, text) as Promise<unknown>,
 		session: (id) => stub.session(id),
+		answer: (id, requestId, allow) => stub.answer(id, requestId, allow),
 		events: (id) => stub.events(id),
 		silpoLoginUrl: (origin) => stub.silpoLoginUrl(origin),
 		silpoCallback: (code, state) => stub.silpoCallback(code, state),

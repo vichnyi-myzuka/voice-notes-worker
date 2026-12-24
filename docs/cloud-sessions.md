@@ -95,6 +95,10 @@ Access-токен оновлюється сам, коли до кінця стр
 - У відповіді створення є `session_context.environment_variables`, `mcp_config`, `allowed_tools`: схоже, їх можна задавати при створенні (не перевірено).
 - Сесія сама виконала `/autocompact auto all` після першого ходу (видно в історії): так налаштовано акаунт або застосунок, не воркер.
 
+## Спайк: відповідь на запит дозволу (Allow / Deny)
+
+Мета: підтверджувати запити сесії з диктофона. `requires_action_details_list` містить `request_id`, `tool_name` і `input`. Воркер (`POST /api/cloud/sessions/<id>/answer`, JSON `{request_id, allow}`, за Access) шле в `/v1/code/sessions/<id>/events` подію `control_response`, як у stream-json протоколі Claude Code: `{subtype: "success", request_id, response: {behavior: "allow", updatedInput}}` або `{behavior: "deny", message}`. Чи приймає її хмарна сесія, ще не перевірено. Дозвіл діє на один запит; якщо запит змінився, воркер відповідає 409.
+
 ## Як воркер дізнається про відповіді: хук, а не опитування
 
 Хук `Stop` приходить від **усіх** хмарних сесій цього репозиторію, а не лише від маршруту: і від створених з DO, і з CLI (у журналі «ок»/«два» сесій «Спайк 4» і «Спайк 5»). Причина: середовище в акаунті одне (Default), і `CLOUD_HOOK_URL` та network secret задано в ньому, а маршрут його ж і використовує. Затримка ~6 с від створення. Тому `POST /api/cloud/sessions` дописує в текст `cloud-ref` так само, як `fire`, і записує запуск у журнал: хук зіставляється з сесією.
