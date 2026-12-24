@@ -31,6 +31,8 @@ export function askRev(requestId: string): number {
 	return (h | 0x80000000) >>> 0;
 }
 
+const revOf = ({ requestId, question }: CloudAsk) => askRev(question?.step ? `${requestId}#${question.step}` : requestId);
+
 // Дозволити з диктофона можна лише те, що видно повністю: якщо для екрана текст обрізано чи змінено (розмітка, емодзі) — лише відхилити.
 export const ASK_MAX = 400;
 const squash = (s: string) => s.replace(/\s+/g, "");
@@ -67,7 +69,7 @@ export class CloudDevice implements DevicePort {
 		const [info, last] = await Promise.all([this.deps.cloud.info(id), this.lastText(id, project)]);
 		if (!info) return undefined;
 		const mark = project && { project: true as const };
-		if (info.ask) return { rev: askRev(info.ask.requestId), status: info.status, text: info.ask.text, media: false, ask: askKind(info.ask), ...mark };
+		if (info.ask) return { rev: revOf(info.ask), status: info.status, text: info.ask.text, media: false, ask: askKind(info.ask), ...(info.ask.question && { options: info.ask.question.options }), ...mark };
 		return { rev: last?.rev ?? 0, status: info.status, text: last?.text ?? "", media: !!(last && imageUrl(last.text)), ...mark };
 	}
 
@@ -97,6 +99,10 @@ export class CloudDevice implements DevicePort {
 		if (!id || !reply) return "unknown";
 		if (reply.project) return await this.deps.cloud.tellProject(id, text), "ok";
 		if (reply.rev !== basedOn) return "stale";
+		// На екрані питання агента: сесія стоїть, доки не отримає відповідь саме на нього, звичайна репліка її не зрушить
+		const ask = reply.ask && (await this.deps.cloud.info(id))?.ask;
+		if (ask && revOf(ask) !== basedOn) return "stale";
+		if (ask?.question) return (await this.deps.cloud.answerQuestion(id, ask.requestId, ask.question.step, text)) === "ok" ? "ok" : "stale";
 		await this.deps.cloud.send(id, text);
 		return "ok";
 	}
@@ -106,9 +112,18 @@ export class CloudDevice implements DevicePort {
 		const id = fromDeviceId(deviceId);
 		const info = id ? await this.deps.cloud.info(id) : undefined;
 		if (!id || !info) return "unknown";
-		if (!info.ask || askRev(info.ask.requestId) !== basedOn) return "stale";
+		if (!info.ask || revOf(info.ask) !== basedOn) return "stale";
 		if (allow && askKind(info.ask) !== "allow") return "unsupported";
 		return this.deps.cloud.answer(id, info.ask.requestId, allow);
+	}
+
+	// Варіант відповіді на питання, яке було на екрані
+	async deviceChoose(deviceId: string, option: number, basedOn: number): Promise<AnswerOutcome> {
+		const id = fromDeviceId(deviceId);
+		const info = id ? await this.deps.cloud.info(id) : undefined;
+		if (!id || !info) return "unknown";
+		if (!info.ask?.question || revOf(info.ask) !== basedOn) return "stale";
+		return this.deps.cloud.answerQuestion(id, info.ask.requestId, info.ask.question.step, option);
 	}
 
 	// Видалення з диктофона архівує сесію (як «Archive» у застосунку Claude)

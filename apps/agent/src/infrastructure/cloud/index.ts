@@ -115,6 +115,9 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	answer(sessionId: string, requestId: string, allow: boolean) {
 		return this.#account.answer(sessionId, requestId, allow);
 	}
+	answerQuestion(sessionId: string, requestId: string, step: number, reply: string | number) {
+		return this.#account.answerQuestion(sessionId, requestId, step, reply);
+	}
 	savedProjects() {
 		return this.#account.savedProjects();
 	}
@@ -221,6 +224,7 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 		lastReply: (id) => stub.lastReply(id),
 		send: async (id, text) => void (await stub.send(id, text)),
 		answer: (id, requestId, allow) => stub.answer(id, requestId, allow),
+		answerQuestion: (id, requestId, step, reply) => stub.answerQuestion(id, requestId, step, reply),
 		archive: (id) => stub.archive(id),
 	};
 }

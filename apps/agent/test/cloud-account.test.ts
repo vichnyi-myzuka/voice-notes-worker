@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLIENT_ID, ClaudeAccount, MANUAL_REDIRECT_URL, REMIND_BEFORE_MS, TOKEN_URL, loginReminder, summarize, type Storage } from "../src/infrastructure/cloud/account";
+import { CLIENT_ID, ClaudeAccount, MANUAL_REDIRECT_URL, QUESTION_MAX, REMIND_BEFORE_MS, TOKEN_URL, loginReminder, pendingAsk, summarize, type Storage } from "../src/infrastructure/cloud/account";
 
 // Сховище DO у пам'яті
 function memory(): Storage & { map: Map<string, unknown> } {
@@ -149,6 +149,70 @@ describe("сесії через HTTP API", () => {
 		calls = state([{ ...pending, tool_name: "AskUserQuestion" }]);
 		expect(await account.answer("session_1", "r1", true)).toBe("unsupported");
 		expect(sent(calls)).toEqual([]);
+	});
+
+	describe("питання агента (AskUserQuestion), якого нема в стані сесії", () => {
+		// Події як у справжній сесії: репліка, виклик інструмента, can_use_tool без відповіді
+		const q = (question: string, ...labels: string[]) => ({ question, header: "h", multiSelect: false, options: labels.map((label) => ({ label, description: `про ${label}` })) });
+		const request = (id: string, questions: unknown[]) => ({ sequence_num: "9", payload: { type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: `toolu_${id}`, input: { questions } } } });
+		const old = { sequence_num: "5", payload: { type: "assistant", message: { content: [{ type: "text", text: "Спершу гляну" }] } } };
+		const api = (events: unknown[], bucket = "blocked") =>
+			stubFetch((url, _body, init) => Response.json(init.method === "POST" ? {} : url.includes("/events") ? { data: events } : { response_shape: { id: "session_1", status_bucket: bucket, worker_status: "idle", requires_action_details_list: [] } }));
+		const sent = (calls: { url: string; init: RequestInit }[]) => calls.filter((c) => c.init.method === "POST").map((c) => JSON.parse(c.init.body as string).events[0].payload.response);
+
+		it("береться з подій: текст з варіантами, відповідь словами", async () => {
+			const { account } = await loggedIn();
+			const one = [q("Який репозиторій?", "air", "recorder")];
+			const calls = api([request("r1", one), old]);
+			expect(pendingAsk(await account.session("session_1"))).toEqual({ requestId: "r1", text: "Який репозиторій? 1) air: про air; 2) recorder: про recorder", allowable: false, question: { step: 0, options: ["air", "recorder"] } });
+			expect(await account.answerQuestion("session_1", "old", 0, "другий")).toBe("stale");
+			expect(sent(calls)).toEqual([]);
+			expect(await account.answerQuestion("session_1", "r1", 0, "другий")).toBe("ok");
+			expect(sent(calls)).toEqual([{ subtype: "success", request_id: "r1", response: { behavior: "allow", updatedInput: { questions: one, answers: { "Який репозиторій?": "другий" } } } }]);
+		});
+
+		it("кілька питань ідуть по черзі, агент отримує всі відповіді разом; потім запит не з'являється знову", async () => {
+			const { account } = await loggedIn();
+			const two = [q("А?", "так", "ні"), q("Б?", "x", "y")];
+			const calls = api([request("r1", two)]);
+			const ask = async () => pendingAsk(await account.session("session_1"));
+			expect(await ask()).toMatchObject({ text: "[1/2] А? 1) так: про так; 2) ні: про ні", question: { step: 0 } });
+			expect(await account.answerQuestion("session_1", "r1", 0, 7)).toBe("unsupported");
+			expect(await account.answerQuestion("session_1", "r1", 0, 1)).toBe("ok");
+			expect(sent(calls)).toEqual([]);
+			expect(await ask()).toMatchObject({ text: "[2/2] Б? 1) x: про x; 2) y: про y", question: { step: 1, options: ["x", "y"] } });
+			expect(await account.answerQuestion("session_1", "r1", 0, 1)).toBe("stale");
+			expect(await account.answerQuestion("session_1", "r1", 1, "свій варіант")).toBe("ok");
+			expect(sent(calls)).toHaveLength(1);
+			expect(sent(calls)[0].response.updatedInput).toEqual({ questions: two, answers: { "А?": "ні", "Б?": "свій варіант" } });
+			expect(await ask()).toBeUndefined();
+			// Новий запит у тій самій сесії починається спочатку
+			api([request("r2", two)]);
+			expect((await ask())?.question?.step).toBe(0);
+		});
+
+		it("задовгі пояснення варіантів відпадають", async () => {
+			const { account } = await loggedIn();
+			api([request("r1", [{ question: "В?", options: [{ label: "a", description: "д".repeat(QUESTION_MAX) }, { label: "b" }] }])]);
+			expect(pendingAsk(await account.session("session_1"))?.text).toBe("В? 1) a; 2) b");
+		});
+
+		it("закритий запит не показується, а в сесії, що працює, події не читаються", async () => {
+			const { account } = await loggedIn();
+			const r = request("r1", [q("А?", "так")]);
+			for (const after of [
+				{ type: "control_response", response: { request_id: "r1" } },
+				{ type: "control_cancel_request", request_id: "r1" },
+				{ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_r1" }] } },
+				{ type: "result", subtype: "success", result: "Готово" },
+			]) {
+				api([{ payload: after }, r]);
+				expect((await account.session("session_1")).requiresAction).toEqual([]);
+			}
+			const calls = api([r], "working");
+			await account.session("session_1");
+			expect(calls).toHaveLength(1);
+		});
 	});
 
 	it("session розгортає response_shape і не віддає config із системним промптом", async () => {

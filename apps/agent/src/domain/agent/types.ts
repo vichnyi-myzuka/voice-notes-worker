@@ -150,8 +150,9 @@ export type DeviceSession = { id: string; status: AgentStatus; title: string; as
 // media: до відповіді є картинка чи GIF для диктофона (GET /device/sessions/<id>/media).
 // ask: замість відповіді показано запит дозволу (text і rev — його): "allow" — можна дозволити чи відхилити, "deny" — лише відхилити
 // (дозволити можна тільки в застосунку Claude).
+// options: ask — питання агента, це назви його варіантів (deny відхиляє саме питання).
 // project: це чат проєкту: відповідь приймається на будь-який rev, видалити його з диктофона не можна.
-export type DeviceReply = { rev: number; status: AgentStatus; text: string; media: boolean; ask?: "allow" | "deny"; project?: true };
+export type DeviceReply = { rev: number; status: AgentStatus; text: string; media: boolean; ask?: "allow" | "deny"; options?: string[]; project?: true };
 export type AnswerOutcome = ReplyOutcome | "unsupported";
 export type ReplyOutcome = "ok" | "stale" | "unknown";
 
@@ -171,7 +172,9 @@ export type Device = {
 // Реалізує infrastructure/cloud; id — id сесії Claude (`session_…`). Усе береться з самого Claude, воркер зберігає лише список проєктів.
 export type CloudTask = { text: string; title?: string; repo?: string; branch?: string; model?: string };
 // Запит дозволу, на якому зупинилась сесія: що саме просить (інструмент і його аргументи). allowable — чи діє дозвіл через API.
-export type CloudAsk = { requestId: string; text: string; allowable: boolean };
+// question: це питання агента з варіантами, на нього відповідають номером варіанта чи словами (answerQuestion). Кілька питань одного
+// запиту йдуть по черзі, step — номер поточного.
+export type CloudAsk = { requestId: string; text: string; allowable: boolean; question?: { step: number; options: string[] } };
 export type CloudSessionInfo = { id: string; title: string; status: AgentStatus; asks?: boolean; ask?: CloudAsk };
 export type CloudSessions = {
 	create(task: CloudTask): Promise<{ id?: string; url?: string }>;
@@ -190,6 +193,8 @@ export type CloudSessions = {
 	tellProject(id: string, text: string): Promise<void>;
 	// Одноразова відповідь на запит дозволу; "stale" — сесія вже питає не це
 	answer(id: string, requestId: string, allow: boolean): Promise<"ok" | "stale" | "unsupported">;
+	// Відповідь на питання агента: номер варіанта (з 0) чи слова; "unsupported" — такого варіанта нема
+	answerQuestion(id: string, requestId: string, step: number, reply: string | number): Promise<"ok" | "stale" | "unsupported">;
 	archive(id: string): Promise<void>;
 };
 

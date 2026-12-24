@@ -36,6 +36,7 @@ function fakeCloud(sessions: { id: string; title: string; status?: "working" | "
 		lastReply: async (id) => sessions.find((x) => x.id === id)?.reply,
 		send: async (id, text) => void sent.push([id, text]),
 		answer: async (id, requestId, allow) => (answered.push([id, requestId, allow]), "ok"),
+		answerQuestion: async () => "ok",
 		archive: async (id) => void archived.push(id),
 	};
 	return { cloud, created, sent, archived, answered };
@@ -103,6 +104,37 @@ describe("диктофон на хмарних сесіях", () => {
 		expect(await call(`/${id}/allow?based_on=${rev}`, "POST")).toEqual([200, "ok"]);
 		expect(await call(`/${id}/deny?based_on=${rev}`, "POST")).toEqual([200, "ok"]);
 		expect(answered).toEqual([[A, "r1", true], [A, "r1", false]]);
+	});
+
+	it("питання агента: видно в сесії, запис відповідає саме на нього, а не дописує репліку", async () => {
+		const ask = { requestId: "r1", text: "Який? 1) air; 2) recorder", allowable: false, question: { step: 0, options: ["air", "recorder"] } };
+		const { cloud, sent } = fakeCloud([{ id: A, title: "x", reply: { rev: 5, text: "Спершу гляну" }, ask }]);
+		const answerQuestion = vi.fn(async (_id: string, _requestId: string, _step: number, _reply: string | number) => "ok" as "ok" | "stale");
+		const device = new CloudDevice({ cloud: { ...cloud, answerQuestion }, fetchImage: async () => undefined });
+		const rev = askRev("r1");
+		expect(await device.deviceReply(toDeviceId(A))).toMatchObject({ rev, text: ask.text, ask: "deny" });
+		expect(await device.deviceResume(toDeviceId(A), "другий", 5)).toBe("stale");
+		expect(answerQuestion).not.toHaveBeenCalled();
+		expect(await device.deviceResume(toDeviceId(A), "другий", rev)).toBe("ok");
+		expect(answerQuestion).toHaveBeenCalledWith(A, "r1", 0, "другий");
+		answerQuestion.mockResolvedValueOnce("stale");
+		expect(await device.deviceResume(toDeviceId(A), "другий", rev)).toBe("stale");
+		expect(sent).toEqual([]);
+
+		// Варіант кнопкою: номер з 0, лише на питання, яке на екрані
+		const call = async (path: string, method = "GET") => {
+			const res = await handleDevice(new Request(`https://agent.example/device/sessions/${toDeviceId(A)}${path}`, { method, headers: { "x-secret": "dev" } }), { DEVICE_SECRET: "dev" } as never, { agent: device, llm: llm({}) });
+			return [res.status, await res.text()];
+		};
+		expect(await call("")).toEqual([200, `${rev}\tidle\t\tdeny\t2\nЯкий? 1) air; 2) recorder\nair\nrecorder`]);
+		expect(await call(`?since=${rev}`)).toEqual([200, `${rev}\tidle\t\tdeny\t2`]);
+		expect(await call(`/choose?based_on=${rev}&option=1`, "POST")).toEqual([200, "ok"]);
+		expect(answerQuestion).toHaveBeenLastCalledWith(A, "r1", 0, 1);
+		expect((await call(`/choose?based_on=5&option=1`, "POST"))[0]).toBe(409);
+		expect((await call(`/choose?based_on=${rev}`, "POST"))[0]).toBe(400);
+		// Наступне питання того самого запиту має власний rev
+		ask.question.step = 1;
+		expect((await device.deviceReply(toDeviceId(A)))?.rev).not.toBe(rev);
 	});
 
 	it("дозволити не можна того, що не видно повністю чи що підтверджує лише застосунок", async () => {
