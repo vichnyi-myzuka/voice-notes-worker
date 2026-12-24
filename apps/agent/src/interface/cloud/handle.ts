@@ -2,6 +2,7 @@ import { safeEqual, verifyAccess } from "@voice-notes/core";
 import type { AccessEnv, CloudEnv } from "../../env";
 import type { CloudAccountApi, CloudEvent, CloudLogStore, CloudSilpo, NewSessionInput } from "../../infrastructure/cloud";
 import { CLOUD_SILPO_PATH } from "../../infrastructure/logins";
+import { handleProjects } from "./projects";
 
 // СПАЙК: хмарні сесії Claude (маршрути claude.ai, див. docs/cloud-sessions.md). Воркер запускає сесію через API-тригер маршруту,
 // а хук `Stop` плагіна agent (plugins/agent/scripts/stop.sh) шле відповідь агента назад. Події лежать у Durable Object `CloudLog`.
@@ -43,6 +44,7 @@ async function record(log: CloudLogStore, event: CloudEvent): Promise<void> {
 //   POST /api/cloud/sessions/<id>/send?text=                  → дописати
 //   POST /api/cloud/sessions/<id>/answer JSON {request_id, allow} → відповідь на запит дозволу; 409, якщо запит уже не той
 //   GET  /api/cloud/sessions/<id>                             → стан і стиснута історія
+//   /api/cloud/projects…                                      → проба проєктів (./projects)
 async function handleAccount(req: Request, url: URL, account: CloudAccountApi, log: CloudLogStore): Promise<Response | null> {
 	const path = url.pathname.slice(CLOUD_API_PATH.length);
 	const q = (k: string) => url.searchParams.get(k)?.trim() || undefined;
@@ -69,6 +71,7 @@ async function handleAccount(req: Request, url: URL, account: CloudAccountApi, l
 		await record(log, { type: "fire", at: Date.now(), ref, data: { source: "api", ...out } });
 		return json({ ...out, raw: created.raw });
 	}
+	if (path === "projects" || path.startsWith("projects/")) return handleProjects(req, path, account);
 	const ask = /^sessions\/([\w-]+)\/answer$/.exec(path);
 	if (ask && req.method === "POST") {
 		// Лише application/json: такий запит чужа сторінка не надішле з cookie Access без preflight
