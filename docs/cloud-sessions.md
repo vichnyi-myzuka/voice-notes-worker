@@ -113,30 +113,41 @@ DO ставить alarm на межу строку входу мінус 3 дн�
 - **Диктофон** (`/device/*`, формат той самий): `CloudDevice` (`application/device/cloud.ts`) поверх порту `CloudSessions` (`domain/agent`, реалізація — `cloudSessions` в `infrastructure/cloud`). Список — `GET /v1/code/sessions` (без архівованих), стан — `status_bucket`/`worker_status`, відповідь і `rev` — найновіша репліка в `GET /v1/code/sessions/<id>/events?sort_order=desc` і її `sequence_num` (на `/v1/sessions/…/events` `sort_order` не діє), уточнення — `send`, видалення — `POST /v1/code/sessions/<id>/archive` (з коду CLI; 409 — уже архівовано). id для диктофона — id сесії без `session_`, велика літера X → `-x`. Воркер нічого не зберігає.
 - `cse_…` (з `fire`) і `session_…` — той самий id з різними префіксами.
 - Картинки для диктофона — лише https-зображення з відповіді (файли VM сесії недоступні).
-- Роутерні прапорці MCP (`sure`, `silpo`…) для хмари ігноруються: сервіси вмикаються плагіном `sure` і конекторами claude.ai.
+- Роутерні прапорці MCP (`sure`, `silpo`…) для хмари ігноруються: сервіси вмикаються конекторами claude.ai.
 
 ## Плагін `agent`
 
-Плагіни, встановлені на комп'ютері, у хмарні сесії не потрапляють: їх вмикають в акаунті на claude.ai/customize/plugins. Тому цей репозиторій — маркетплейс (`.claude-plugin/marketplace.json`) з двома плагінами: `plugins/agent` (постійно) і `plugins/sure` (за потреби, нижче). У `agent`:
+Плагіни, встановлені на комп'ютері, у хмарні сесії не потрапляють: їх вмикають в акаунті на claude.ai/customize/plugins. Тому цей репозиторій — маркетплейс (`.claude-plugin/marketplace.json`) з двома плагінами: `plugins/agent` і `plugins/sure` (нижче). У `agent`:
 
 - `instructions.md`: інструкції агента (замість `payload/AGENTS.md` контейнера); хук `SessionStart` виводить їх у контекст сесії.
 - `skills/`: `grilling`, `grill-me`, `tdd`, `diagnosing-bugs`, `codebase-design`, `code-review`, переписані під інструменти Claude Code. Контейнерна копія живе до видалення контейнера.
 - `scripts/guard.sh` (`PreToolUse`): забороняє мерж PR (`gh pr merge`, REST, MCP) і push у `main`/`master`. Це захист від випадковості, а не межа безпеки: агент діє від імені власника, а ruleset не вимагає схвалень. Тести — `apps/agent/test/cloud-guard.test.ts`.
 - `scripts/stop.sh` (`Stop`): шле відповідь на `/device/cloud/hook`.
 
-### Плагін `sure`
-
-Фінанси винесено окремо, щоб звичайні сесії не мали інструментів Sure. У плагіні `.mcp.json` (Sure через `/device/cloud/mcp/sure`, `interface/cloud/mcp.ts`) і скіл `finance` з правилами роботи з даними. Воркер перевіряє `x-secret` і підставляє токен Sure та Service Token Access, тож у сесії цих секретів немає.
-
-Вмикається в акаунті, а не для окремої сесії: увімкни перед фінансовою задачею, почни нову сесію, потім вимкни.
-
-**Обмеження.** Це не межа безпеки. `x-secret` проксі Anthropic додає до запитів усіх сесій середовища, тож сесія без плагіна технічно може звернутися до проксі Sure напряму через `curl`. Справжня ізоляція — окреме середовище claude.ai з власним секретом для Sure; не зроблено.
-
-### Налаштування
+### Налаштування плагінів
 
 На claude.ai, робить лише власник:
 
-1. Середовище Default: змінна `AGENT_URL=https://<агент>` (без `/` в кінці). Network secret `x-secret` на хост воркера вже є; `CLOUD_HOOK_URL` можна прибрати.
-2. claude.ai/customize/plugins → додати маркетплейс `vichnyi-myzuka/voice-notes-worker` → увімкнути `agent`; `sure` вмикати за потреби. Діє для нових сесій.
+1. Середовище Default: змінна `AGENT_URL=https://<агент>` (без `/` в кінці) для хука `Stop`. Network secret `x-secret` на хост воркера вже є; `CLOUD_HOOK_URL` можна прибрати.
+2. claude.ai/customize/plugins → додати маркетплейс `vichnyi-myzuka/voice-notes-worker` → увімкнути `agent` і, за бажання, `sure`. Діє для нових сесій.
 
-Не перевірено в хмарі: чи запускаються там хуки плагіна, чи підставляється `AGENT_URL` в `.mcp.json` і чи додає проксі `x-secret` до запитів MCP.
+Не перевірено в хмарі: чи запускаються там хуки плагіна.
+
+## Sure: конектор claude.ai
+
+MCP у плагіні не підійшов: claude.ai перетворює його на звичайний конектор, не підставляє `${AGENT_URL}`, а запити конекторів ідуть із серверів Anthropic, тобто не через проксі середовища з `x-secret`. Тому Sure — окремий конектор, а плагін `sure` містить лише скіл `finance`.
+
+```
+claude.ai ──(токен OAuth)──▶ Cloudflare Access ──(JWT)──▶ /mcp/sure ──(Bearer Sure + Service Token)──▶ Sure
+```
+
+Сервер OAuth — сам Access (Managed OAuth), свого коду входу немає. Воркер (`interface/cloud/mcp.ts`) перевіряє JWT за окремим `MCP_ACCESS_AUD`, тож токен конектора не відкриває решту агента, а `x-secret` хмарних сесій не відкриває Sure.
+
+Налаштування (лише власник):
+
+1. Cloudflare Zero Trust → Access controls → Applications → Self-hosted: хост агента, шлях `mcp`, політика **Allow** лише на свою пошту. Не Bypass.
+2. Advanced settings → **Managed OAuth**: увімкнути; Allowed redirect URIs: `https://claude.ai/api/mcp/auth_callback`; Grant session duration — на скільки вистачає одного входу.
+3. AUD цього застосунку: `cd apps/agent && npx wrangler secret put MCP_ACCESS_AUD`.
+4. claude.ai/customize/connectors → власний конектор `https://<агент>/mcp/sure`, вхід OAuth, реєстрація DCR.
+
+Не перевірено на claude.ai. Були скарги на несумісність його конекторів із Managed OAuth (anthropics/claude-ai-mcp#410, закрито); якщо вхід не пройде, запасний варіант — власний сервер OAuth у воркері (`@cloudflare/workers-oauth-provider`).

@@ -74,12 +74,13 @@ export interface PublishEnv {
 // MCP-сервіси власника (див. MCP_SERVICES у domain/agent/mcp.ts)
 export interface McpEnv {
 	// MCP-сервер Sure (`https://<host>/mcp`): адреса, Bearer-токен (MCP_API_TOKEN у Sure) і Service Token Cloudflare Access для тунелю.
-	// Без адреси й токена MCP не підключається. Токен і Service Token йдуть у контейнер, а для хмарних сесій їх підставляє проксі
-	// /device/cloud/mcp/sure (interface/cloud/mcp.ts), у сесію вони не потрапляють.
+	// Без адреси й токена MCP не підключається. Токен і Service Token йдуть у контейнер, а для конектора claude.ai їх підставляє
+	// проксі /mcp/sure (interface/cloud/mcp.ts), клієнт їх не бачить.
 	SURE_MCP_URL?: string;
 	SURE_MCP_TOKEN?: string;
 	SURE_ACCESS_CLIENT_ID?: string;
 	SURE_ACCESS_CLIENT_SECRET?: string;
+	MCP_ACCESS_AUD?: string; // AUD окремого застосунку Access на шлях /mcp (Managed OAuth); без нього /mcp/* відповідає 503
 	// Клієнт OAuth у Google Cloud (веб-застосунок, redirect `https://<агент>/calendar/callback`)
 	// для входу в Google Calendar (/calendar/login). Без них Календар не підключається. У контейнер не йдуть: туди потрапляє лише короткий access-токен.
 	GOOGLE_CLIENT_ID?: string;

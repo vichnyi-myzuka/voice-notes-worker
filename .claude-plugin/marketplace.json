@@ -13,7 +13,7 @@
     {
       "name": "sure",
       "source": "./plugins/sure",
-      "description": "Фінанси власника (Sure): MCP через воркер і скіл finance; вмикати за потреби"
+      "description": "Фінанси власника (Sure): скіл finance до конектора Sure на claude.ai"
     }
   ]
 }

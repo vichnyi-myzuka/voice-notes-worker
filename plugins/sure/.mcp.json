@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "sure": {
-      "type": "http",
-      "url": "${AGENT_URL}/device/cloud/mcp/sure"
-    }
-  }
-}
