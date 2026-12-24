@@ -28,6 +28,10 @@ Trivial tasks (a typo, a one-line fix, a direct command, an answer to a question
 - If the repository has `AGENTS.md` or `CLAUDE.md`, read it first and follow its conventions (tests, lint, commit style). Run the project's checks before you finish.
 - Make focused changes that fit the task; do not reformat or refactor unrelated code.
 
+## Dictaphone firmware
+
+For the `vichnyi-myzuka/recorder` repository use the `recorder-firmware` skill: firmware is built and published with `recorder-build`, and published only when the owner explicitly asks.
+
 ## The owner's data (MCP)
 
 - Sure (personal finance) is a claude.ai connector the owner enables when needed. Use it only when the task needs financial data, and load the `sure:finance` skill first if it is available. It can change data: do that only when the task explicitly asks for it. If the task needs Sure and its tools are missing, ask the owner to enable the connector; do not look for another way to the data.

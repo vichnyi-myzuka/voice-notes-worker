@@ -122,6 +122,7 @@ DO ставить alarm на межу строку входу мінус 3 дн�
 - `instructions.md`: інструкції агента (замість `payload/AGENTS.md` контейнера); хук `SessionStart` виводить їх у контекст сесії.
 - `skills/`: `grilling`, `grill-me`, `tdd`, `diagnosing-bugs`, `codebase-design`, `code-review`, переписані під інструменти Claude Code. Контейнерна копія живе до видалення контейнера.
 - `scripts/guard.sh` (`PreToolUse`): забороняє мерж PR (`gh pr merge`, REST, MCP) і push у `main`/`master`. Це захист від випадковості, а не межа безпеки: агент діє від імені власника, а ruleset не вимагає схвалень. Тести — `apps/agent/test/cloud-guard.test.ts`.
+- `bin/recorder-build` і скіл `recorder-firmware`: збірка й публікація прошивки диктофона (нижче).
 - `scripts/stop.sh` (`Stop`): шле відповідь на `/device/cloud/hook`.
 
 ### Налаштування плагінів
@@ -132,6 +133,12 @@ DO ставить alarm на межу строку входу мінус 3 дн�
 2. claude.ai/customize/plugins → додати маркетплейс `vichnyi-myzuka/voice-notes-worker` → увімкнути `agent` і, за бажання, `sure`. Діє для нових сесій.
 
 Перевірено в хмарі: інструкції (`SessionStart`), скіли обох плагінів, запобіжник і хук `Stop` працюють.
+
+## Прошивка диктофона
+
+`recorder-build` з плагіна (той самий скрипт, що в контейнері, інша адреса) шле код на `${AGENT_URL}/device/cloud/firmware/jobs`. Воркер (`interface/cloud/firmware.ts`) перевіряє `x-secret` і передає запит у той самий `FirmwareBuilder` (docs/agent.md, «Збирач прошивки диктофона»). Ключ підпису в сесію не потрапляє.
+
+`x-secret` мають усі хмарні сесії середовища, тож публікувати прошивку технічно може будь-яка; «лише на прохання власника» — правило в скілі, а не заборона.
 
 ## Sure: конектор claude.ai
 
@@ -155,4 +162,8 @@ claude.ai ──(токен OAuth)──▶ Cloudflare Access ──(JWT)──�
 **Сесії, створені через API, конекторів не мають:** `mcp_connector_ids` у config такої сесії порожній. Проби:
 
 - `mcpServers` з адресою `/mcp/sure`: сесія бачить сервер і йде до нього через api.anthropic.com, але з'єднання падає (`-32013`).
-- `connectors` (→ `session_context.mcp_connector_ids`): додано, ще не перевірено. id конектора показує інструмент `ListConnectors` у будь-якій хмарній сесії (`installedServerId`).
+- Публічний MCP без входу через `mcpServers` падає з тією самою `-32013`, тож справа не в Sure і не в OAuth.
+- `connectors` (→ `session_context.mcp_connector_ids`): сервер поле мовчки відкидає.
+- `claude --cloud` з повним входом CLI: конектора теж немає, тож річ не в scopes воркера.
+
+Висновок: Sure доступний у сесіях, відкритих у застосунку з увімкненим конектором (не перевірено), або через маршрут claude.ai, до якого його додано (не перевірено).
