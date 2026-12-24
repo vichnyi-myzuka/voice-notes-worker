@@ -78,7 +78,7 @@ POST /api/cloud/login  (code)        → обмін коду на токени; 
 GET  /api/cloud/auth                 → стан: scope, організація, строки access- і refresh-токена, журнал оновлень (rotated, строки)
 POST /api/cloud/auth/refresh         → примусове оновлення (перевірка, чи ротується refresh-токен і чи продовжується строк)
 POST /api/cloud/auth/logout          → забути вхід
-POST /api/cloud/sessions  JSON {text, repo: "owner/name", branch?, model?, environmentId?, env?, mcpServers?}
+POST /api/cloud/sessions  JSON {text, repo: "owner/name", branch?, model?, environmentId?, env?, mcpServers?, connectors?}
                                      → нова сесія (середовище — перше активне хмарне); у текст дописується cloud-ref, запуск іде в журнал
 POST /api/cloud/sessions/<id>/send?text=                              → дописати
 GET  /api/cloud/sessions/<id>                                         → стан сесії і стиснута історія (репліки, статуси, result)
@@ -131,7 +131,7 @@ DO ставить alarm на межу строку входу мінус 3 дн�
 1. Середовище Default: змінна `AGENT_URL=https://<агент>` (без `/` в кінці) для хука `Stop`. Network secret `x-secret` на хост воркера вже є; `CLOUD_HOOK_URL` можна прибрати.
 2. claude.ai/customize/plugins → додати маркетплейс `vichnyi-myzuka/voice-notes-worker` → увімкнути `agent` і, за бажання, `sure`. Діє для нових сесій.
 
-Не перевірено в хмарі: чи запускаються там хуки плагіна.
+Перевірено в хмарі: інструкції (`SessionStart`), скіли обох плагінів, запобіжник і хук `Stop` працюють.
 
 ## Sure: конектор claude.ai
 
@@ -150,4 +150,9 @@ claude.ai ──(токен OAuth)──▶ Cloudflare Access ──(JWT)──�
 3. AUD цього застосунку: `cd apps/agent && npx wrangler secret put MCP_ACCESS_AUD`.
 4. claude.ai/customize/connectors → власний конектор `https://<агент>/mcp/sure`, вхід OAuth, реєстрація DCR.
 
-Не перевірено на claude.ai. Були скарги на несумісність його конекторів із Managed OAuth (anthropics/claude-ai-mcp#410, закрито); якщо вхід не пройде, запасний варіант — власний сервер OAuth у воркері (`@cloudflare/workers-oauth-provider`).
+Шлях `/mcp/sure` → Sure перевірено на проді через `cloudflared access curl`.
+
+**Сесії, створені через API, конекторів не мають:** `mcp_connector_ids` у config такої сесії порожній. Проби:
+
+- `mcpServers` з адресою `/mcp/sure`: сесія бачить сервер і йде до нього через api.anthropic.com, але з'єднання падає (`-32013`).
+- `connectors` (→ `session_context.mcp_connector_ids`): додано, ще не перевірено. id конектора показує інструмент `ListConnectors` у будь-якій хмарній сесії (`installedServerId`).

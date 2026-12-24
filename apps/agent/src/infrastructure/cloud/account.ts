@@ -14,7 +14,7 @@ const REFRESH_BEFORE_MS = 5 * 60_000;
 const MAX_REFRESH_LOG = 20;
 
 // repo необов'язковий: сесія без репозиторію (задачі з даними, питання). title — назва в застосунку Claude (інакше початок тексту).
-export type NewSessionInput = { text: string; repo?: string; title?: string; branch?: string; model?: string; environmentId?: string; env?: Record<string, string>; mcpServers?: Record<string, unknown> };
+export type NewSessionInput = { text: string; repo?: string; title?: string; branch?: string; model?: string; environmentId?: string; env?: Record<string, string>; mcpServers?: Record<string, unknown>; connectors?: string[] };
 
 export type Storage = { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>; delete(key: string): Promise<boolean> };
 
@@ -162,6 +162,8 @@ export class ClaudeAccount {
 					model: input.model ?? "claude-opus-5-5",
 					...(input.env && { environment_variables: input.env }),
 					...(input.mcpServers && { mcp_config: { mcpServers: input.mcpServers } }),
+					// id конекторів claude.ai: без них сесія, створена через API, не бачить жодного (назва поля — з config сесії, не документована)
+					...(input.connectors?.length && { mcp_connector_ids: input.connectors }),
 				},
 				environment_id: environmentId,
 			},
