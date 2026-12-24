@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cloudflareLogin } from "../src/infrastructure/container/logins";
+import { cloudflareLogin } from "../src/infrastructure/logins";
 
 function memory() {
 	const store = new Map<string, unknown>();

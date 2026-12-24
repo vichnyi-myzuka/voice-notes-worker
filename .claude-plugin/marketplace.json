@@ -14,6 +14,11 @@
       "name": "sure",
       "source": "./plugins/sure",
       "description": "Фінанси власника (Sure): MCP через воркер агента і скіл finance"
+    },
+    {
+      "name": "silpo",
+      "source": "./plugins/silpo",
+      "description": "Покупки власника в Сільпо: MCP через воркер агента і скіл groceries"
     }
   ]
 }

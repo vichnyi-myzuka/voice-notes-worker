@@ -36,12 +36,12 @@ export default {
 		if (url.pathname.startsWith(MANAGED_PATH)) return handleManagedWebhook(req, env, (w) => ctx.waitUntil(w));
 		// Агенти переїжджають у хмарні сесії Claude (docs/cloud-sessions.md): Shortcut і диктофон працюють із ними, а не з контейнером
 		if (url.pathname === SHORTCUT_PATH) return handleShortcut(req, env, { llm: workersLlm(env), repos: parseRepos(env.AGENT_REPOS), cloud: cloudSessions(env.CLOUD_LOG) });
-		if (url.pathname.startsWith(MCP_PATH)) return handleMcp(req, env); // конектор claude.ai (Sure), вхід через Access Managed OAuth
-		if (url.pathname.startsWith(CLOUD_MCP_PATH)) return handleCloudMcp(req, env); // той самий Sure для плагіна sure в хмарних сесіях
+		if (url.pathname.startsWith(MCP_PATH)) return handleMcp(req, env, cloudLog(env.CLOUD_LOG)); // конектори claude.ai (Sure, Сільпо), вхід через Access Managed OAuth
+		if (url.pathname.startsWith(CLOUD_MCP_PATH)) return handleCloudMcp(req, env, cloudLog(env.CLOUD_LOG)); // ті самі сервіси для плагінів sure і silpo в хмарних сесіях
 		if (url.pathname.startsWith(CLOUD_FIRMWARE_PATH)) return handleCloudFirmware(req, env, firmware(env)); // recorder-build із хмарних сесій
 		if (url.pathname === CLOUD_HOOK_PATH || url.pathname.startsWith(CLOUD_API_PATH)) {
-			const cloud = cloudLog(env.CLOUD_LOG); // один DO: і журнал маршруту, і вхід у claude.ai
-			return handleCloud(req, env, cloud, cloud);
+			const cloud = cloudLog(env.CLOUD_LOG); // один DO: журнал маршруту, вхід у claude.ai і вхід у Сільпо
+			return handleCloud(req, env, cloud, cloud, cloud);
 		}
 		if (url.pathname.startsWith(`${DEVICE_PATH}/`)) return handleDevice(req, env, { agent: new CloudDevice({ cloud: cloudSessions(env.CLOUD_LOG), fetchImage }), llm: workersLlm(env) });
 		if (url.pathname === GITHUB_PATH) return handleGithub(req, env, { agent, defer: (w) => ctx.waitUntil(w) });

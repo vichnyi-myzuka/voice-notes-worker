@@ -3,7 +3,7 @@ import { MCP_SERVICES, OAUTH_MCP_NAMES, type McpAccess, type McpFlags, type McpN
 import type { McpEnv } from "../../../env";
 import type { Computer } from "../computer";
 import type { Workspace } from "../computer";
-import { mcpLogins } from "../logins";
+import { mcpLogins } from "../../logins";
 import { putMcp } from "../opencode";
 import { MCP_PROMPTS, REFRESHABLE_MCP, refreshableMcp, type McpWanted } from "../computer";
 import { sessionDir, type Tracked } from "../state";

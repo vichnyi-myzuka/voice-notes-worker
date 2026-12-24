@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "silpo": {
+      "type": "http",
+      "url": "${AGENT_URL}/device/cloud/mcp/silpo"
+    }
+  }
+}

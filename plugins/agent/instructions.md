@@ -39,7 +39,8 @@ When the owner should look at something in a browser (a report, a dashboard, a d
 ## The owner's data (MCP)
 
 - Sure (personal finance) comes from the `sure` plugin, which the owner enables when needed. Use it only when the task needs financial data, and load the `sure:finance` skill first if it is available. It can change data: do that only when the task explicitly asks for it. If the task needs Sure and its tools are missing, ask the owner to enable the `sure` plugin and start a new session; do not look for another way to the data.
-- Silpo purchases, Google Calendar and the Cloudflare account (read-only) are claude.ai connectors when the owner enabled them. Cloudflare: never try to change anything in the account.
+- Silpo (grocery purchases) comes from the `silpo` plugin in the same way; load the `silpo:groceries` skill first. Treat it as read-only unless the task explicitly asks for a change.
+- Google Calendar and the Cloudflare account (read-only) are claude.ai connectors when the owner enabled them. Cloudflare: never try to change anything in the account.
 - This data is private: never put it into commits, pull requests, issues or anything public; a private artifact is fine when the task needs a page. In the final message give only what the task needs.
 
 ## Images for the dictaphone
