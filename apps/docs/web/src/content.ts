@@ -15,14 +15,14 @@ export const how: { page: Page; title: string; subtitle: string; points: string[
   {
     page: "agent",
     title: "Агент (apps/agent)",
-    subtitle: "Кодувальні сесії OpenCode в одному контейнері Cloudflare",
+    subtitle: "Хмарні сесії Claude; старий контейнер OpenCode вимкнено",
     points: [
       "Один Durable Object і один контейнер на всі сесії. Кожна сесія живе у своїй теці, для репозиторію це git worktree з гілкою agent/назва. Диск зберігається знімками.",
       "Бот у Telegram (або запис із Shortcut на /shortcut, диктофон на /device/*) сам вибирає репозиторій із вільної фрази й дає сесії назву. Пост у чаті один на сесію і оновлюється на місці.",
       "MCP власника (Sure, Сільпо, Календар, Cloudflare) підключаються до сесії за потреби: роутер вирішує на старті (де є запис чи сумнів, бот питає кнопками), а агент командою request-mcp просить додати сервіс посеред роботи.",
       "PoC (interface/managed-bots): /newbot дає посилання на створення керованого бота (Telegram Managed Bots), вебхук /managed/<id> відповідає луною. Це експеримент «бот на проєкт» замість тем.",
       "Спайк (interface/cloud): хмарні сесії Claude запускаються через API-тригер маршруту claude.ai, а хук Stop у хмарній VM шле відповідь назад на /device/cloud/hook. Запуски й хуки лежать в окремому маленькому Durable Object CloudLog, зіставлені за cloud-ref. Той самий DO тримає власний вхід воркера в claude.ai і створює звичайні хмарні сесії, дописує в них і читає їхню історію через HTTP API.",
-      "Агенти переїжджають у хмарні сесії Claude: Shortcut (interface/cloud) створює сесію через порт CloudSessions (domain/agent), а диктофон читає їх через CloudDevice (application/device). Список, стан і відповіді беруться з самого Claude, працюєш із сесією в застосунку Claude.",
+      "Бот агента в Telegram і контейнер OpenCode вимкнено (interface/retired): вебхуки лише відповідають 200, контейнер не будиться; код і дані видалить окремий PR. Агенти працюють у хмарних сесіях Claude: Shortcut (interface/cloud) створює сесію через порт CloudSessions (domain/agent), а диктофон читає їх через CloudDevice (application/device). Список, стан і відповіді беруться з самого Claude, працюєш із сесією в застосунку Claude.",
       "Плагін agent (plugins/agent) дає хмарним сесіям інструкції, скіли, хук Stop, заборону мержу й push у main. Фінанси (Sure) йдуть через проксі воркера: у хмарних сесіях плагін sure з x-secret (/device/cloud/mcp/sure), у застосунку Claude конектор зі входом Cloudflare Access (/mcp/sure). Секрети Sure лишаються у воркері. Покупки (Сільпо) йдуть тим самим проксі через плагін silpo, вхід у Сільпо зберігає Durable Object CloudLog.",
       "Прошивку диктофона хмарна сесія збирає командою recorder-build: воркер на /device/cloud/firmware передає код у контейнер-збирач FirmwareBuilder, ключ підпису лишається там.",
       "Агент може передати роботу в нову сесію командою handoff (текст задачі в heredoc): воркер бачить виклик у потоці подій, створює в чаті нову тему з постом і запускає там окрему сесію.",

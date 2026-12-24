@@ -1,17 +1,16 @@
 // Розгортається через GitHub Actions після мержу в main зі схваленням (environment production-agent, див. README, «CI/CD»).
 import type { Env } from "./env";
 import { cloudLog, cloudSessions } from "./infrastructure/cloud";
-import { durableAgent } from "./infrastructure/container";
 import { firmware } from "./infrastructure/firmware";
 import { workersLlm } from "@voice-notes/core";
-import { handleFetch } from "./interface/http";
 import { CLOUD_API_PATH, CLOUD_FIRMWARE_PATH, CLOUD_HOOK_PATH, CLOUD_MCP_PATH, MCP_PATH, SHORTCUT_PATH, handleCloud, handleCloudFirmware, handleCloudMcp, handleMcp, handleShortcut } from "./interface/cloud";
 import { CloudDevice } from "./application/device";
 import { parseRepos } from "./application/task";
 import { DEVICE_PATH, handleDevice } from "./interface/device";
-import { GITHUB_PATH, handleGithub } from "./interface/github";
-import { MANAGED_PATH, handleManagedBotCreated, handleManagedWebhook, sendNewBotLink, syncManagedUpdates } from "./interface/managed-bots";
-import { TELEGRAM_PATH, handleTelegram } from "./interface/telegram";
+import { GITHUB_PATH } from "./interface/github";
+import { MANAGED_PATH } from "./interface/managed-bots";
+import { handleRetiredTelegram, retiredPage, retiredWebhook } from "./interface/retired";
+import { TELEGRAM_PATH } from "./interface/telegram";
 
 export { AgentSession } from "./infrastructure/container";
 export { CloudLog } from "./infrastructure/cloud";
@@ -28,13 +27,13 @@ async function fetchImage(url: string): Promise<Uint8Array | undefined> {
 }
 
 export default {
-	fetch: (req, env, ctx) => {
+	fetch: (req, env) => {
 		const url = new URL(req.url);
-		const agent = durableAgent(env.AGENT_SESSION, url.origin);
-		// Вебхуки Telegram і GitHub, запис із Shortcut і диктофон (/device/*) стоять повз Access (див. docs/adr/0003-webhooks-bypass-access.md), решта — за Access.
-		if (url.pathname === TELEGRAM_PATH) return handleTelegram(req, env, { agent, llm: workersLlm(env), repos: parseRepos(env.AGENT_REPOS), defer: (w) => ctx.waitUntil(w), syncCommands: true, managed: { newBot: sendNewBotLink, created: (bot, managed, origin) => handleManagedBotCreated(bot, env, managed, origin), sync: (bot) => syncManagedUpdates(bot, env) } });
-		if (url.pathname.startsWith(MANAGED_PATH)) return handleManagedWebhook(req, env, (w) => ctx.waitUntil(w));
-		// Агенти переїжджають у хмарні сесії Claude (docs/cloud-sessions.md): Shortcut і диктофон працюють із ними, а не з контейнером
+		// Запис із Shortcut, диктофон (/device/*) і вебхуки стоять повз Access (див. docs/adr/0003-webhooks-bypass-access.md), решта — за Access.
+		// Старий агент (бот і контейнер OpenCode) вимкнено, див. interface/retired
+		if (url.pathname === TELEGRAM_PATH) return handleRetiredTelegram(req, env);
+		if (url.pathname.startsWith(MANAGED_PATH) || url.pathname === GITHUB_PATH) return retiredWebhook();
+		// Агенти працюють у хмарних сесіях Claude (docs/cloud-sessions.md)
 		if (url.pathname === SHORTCUT_PATH) return handleShortcut(req, env, { llm: workersLlm(env), repos: parseRepos(env.AGENT_REPOS), cloud: cloudSessions(env.CLOUD_LOG) });
 		if (url.pathname.startsWith(MCP_PATH)) return handleMcp(req, env, cloudLog(env.CLOUD_LOG)); // конектори claude.ai (Sure, Сільпо), вхід через Access Managed OAuth
 		if (url.pathname.startsWith(CLOUD_MCP_PATH)) return handleCloudMcp(req, env, cloudLog(env.CLOUD_LOG)); // ті самі сервіси для плагінів sure і silpo в хмарних сесіях
@@ -44,7 +43,6 @@ export default {
 			return handleCloud(req, env, cloud, cloud, cloud);
 		}
 		if (url.pathname.startsWith(`${DEVICE_PATH}/`)) return handleDevice(req, env, { agent: new CloudDevice({ cloud: cloudSessions(env.CLOUD_LOG), fetchImage }), llm: workersLlm(env) });
-		if (url.pathname === GITHUB_PATH) return handleGithub(req, env, { agent, defer: (w) => ctx.waitUntil(w) });
-		return handleFetch(req, env, agent);
+		return retiredPage();
 	},
 } satisfies ExportedHandler<Env>;
