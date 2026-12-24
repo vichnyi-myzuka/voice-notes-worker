@@ -144,10 +144,14 @@ export type McpLogin = {
 };
 
 // Диктофон (/device/*): список активних сесій, остання відповідь агента й голосова відповідь. Контейнер, що спить, не будиться.
-export type DeviceSession = { id: string; status: AgentStatus; title: string };
+// asks: сесія чекає дозволу власника.
+export type DeviceSession = { id: string; status: AgentStatus; title: string; asks?: boolean };
 // rev: лічильник відповідей агента, що лише росте й змінюється також коли текст поточної відповіді виріс; рівність rev — «текст не змінився».
 // media: до відповіді є картинка чи GIF для диктофона (GET /device/sessions/<id>/media).
-export type DeviceReply = { rev: number; status: AgentStatus; text: string; media: boolean };
+// ask: замість відповіді показано запит дозволу (text і rev — його): "allow" — можна дозволити чи відхилити, "deny" — лише відхилити
+// (дозволити можна тільки в застосунку Claude).
+export type DeviceReply = { rev: number; status: AgentStatus; text: string; media: boolean; ask?: "allow" | "deny" };
+export type AnswerOutcome = ReplyOutcome | "unsupported";
 export type ReplyOutcome = "ok" | "stale" | "unknown";
 
 export type Device = {
@@ -165,7 +169,9 @@ export type Device = {
 // Хмарні сесії Claude: агенти працюють у застосунку Claude (claude.ai/code), воркер лише створює сесії й читає їх для диктофона.
 // Реалізує infrastructure/cloud; id — id сесії Claude (`session_…`). Усе береться з самого Claude, воркер нічого не зберігає.
 export type CloudTask = { text: string; title?: string; repo?: string; branch?: string; model?: string };
-export type CloudSessionInfo = { id: string; title: string; status: AgentStatus };
+// Запит дозволу, на якому зупинилась сесія: що саме просить (інструмент і його аргументи). allowable — чи діє дозвіл через API.
+export type CloudAsk = { requestId: string; text: string; allowable: boolean };
+export type CloudSessionInfo = { id: string; title: string; status: AgentStatus; asks?: boolean; ask?: CloudAsk };
 export type CloudSessions = {
 	create(task: CloudTask): Promise<{ id?: string; url?: string }>;
 	// Найновіші першими, без архівованих
@@ -175,6 +181,8 @@ export type CloudSessions = {
 	// rev — номер події з відповіддю (росте з кожною новою відповіддю)
 	lastReply(id: string): Promise<{ rev: number; text: string } | undefined>;
 	send(id: string, text: string): Promise<void>;
+	// Одноразова відповідь на запит дозволу; "stale" — сесія вже питає не це
+	answer(id: string, requestId: string, allow: boolean): Promise<"ok" | "stale" | "unsupported">;
 	archive(id: string): Promise<void>;
 };
 

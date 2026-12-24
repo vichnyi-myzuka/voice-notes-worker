@@ -3,7 +3,7 @@ import { tgSendMessage } from "@voice-notes/core";
 import type { ChatEnv } from "../../env";
 import type { AgentStatus, CloudSessions } from "../../domain/agent";
 import { CLOUD_SILPO_PATH, silpoLogin } from "../logins";
-import { ApiError, ClaudeAccount, loginReminder, type AuthStatus, type NewSessionInput, type SessionEvent, type SessionState } from "./account";
+import { ApiError, ClaudeAccount, loginReminder, pendingAsk, type AuthStatus, type NewSessionInput, type SessionEvent, type SessionState } from "./account";
 
 export type { AuthStatus, NewSessionInput, RefreshNote, SessionEvent, SessionState } from "./account";
 
@@ -172,7 +172,7 @@ export function agentStatus(s: SessionState): AgentStatus {
 // Порт CloudSessions (domain/agent) поверх DO
 export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessions {
 	const stub = ns.get(ns.idFromName("cloud"));
-	const info = (s: SessionState) => ({ id: s.id ?? "", title: s.title || s.id || "", status: agentStatus(s) });
+	const info = (s: SessionState) => ({ id: s.id ?? "", title: s.title || s.id || "", status: agentStatus(s), ...(s.bucket === "blocked" && { asks: true }) });
 	return {
 		create: async (task) => {
 			const out = (await stub.createSession(task)) as { id?: string; raw: { session_url?: string } };
@@ -182,10 +182,12 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 		list: async (limit) => ((await stub.listSessions(limit)) as unknown as SessionState[]).map(info),
 		info: async (id) => {
 			const s = (await stub.sessionInfo(id)) as unknown as SessionState | undefined;
-			return s ? info({ ...s, id: s.id ?? id }) : undefined;
+			const ask = s && pendingAsk(s);
+			return s ? { ...info({ ...s, id: s.id ?? id }), ...(ask && { ask }) } : undefined;
 		},
 		lastReply: (id) => stub.lastReply(id),
 		send: async (id, text) => void (await stub.send(id, text)),
+		answer: (id, requestId, allow) => stub.answer(id, requestId, allow),
 		archive: (id) => stub.archive(id),
 	};
 }

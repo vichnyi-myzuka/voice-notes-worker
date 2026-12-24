@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Llm } from "@voice-notes/core";
-import type { CloudSessions, CloudTask } from "../src/domain/agent";
-import { CloudDevice, fromDeviceId, toDeviceId } from "../src/application/device";
+import type { CloudAsk, CloudSessions, CloudTask } from "../src/domain/agent";
+import { CloudDevice, askRev, fromDeviceId, toDeviceId } from "../src/application/device";
+import { pendingAsk, sessionState } from "../src/infrastructure/cloud/account";
+import { handleDevice } from "../src/interface/device";
 import { cloudModel, startCloudTask } from "../src/application/task";
 import { handleShortcut } from "../src/interface/cloud";
 
@@ -16,22 +18,24 @@ const llm = (answer: Record<string, unknown>, spoken = "") =>
 const repos = [{ repo: "me/bot", about: "наш бот" }];
 
 // Хмара в пам'яті: сесії з відповіддю і номером події
-function fakeCloud(sessions: { id: string; title: string; status?: "working" | "idle"; reply?: { rev: number; text: string } }[] = []) {
+function fakeCloud(sessions: { id: string; title: string; status?: "working" | "idle"; reply?: { rev: number; text: string }; ask?: CloudAsk }[] = []) {
+	const answered: [string, string, boolean][] = [];
 	const created: CloudTask[] = [];
 	const sent: [string, string][] = [];
 	const archived: string[] = [];
 	const cloud: CloudSessions = {
 		create: async (task) => (created.push(task), { id: "session_New1", url: "https://claude.ai/code/session_New1" }),
-		list: async (limit) => sessions.slice(0, limit).map((s) => ({ id: s.id, title: s.title, status: s.status ?? "idle" })),
+		list: async (limit) => sessions.slice(0, limit).map((s) => ({ id: s.id, title: s.title, status: s.status ?? "idle", ...(s.ask && { asks: true }) })),
 		info: async (id) => {
 			const s = sessions.find((x) => x.id === id);
-			return s && { id: s.id, title: s.title, status: s.status ?? "idle" };
+			return s && { id: s.id, title: s.title, status: s.status ?? "idle", ask: s.ask };
 		},
 		lastReply: async (id) => sessions.find((x) => x.id === id)?.reply,
 		send: async (id, text) => void sent.push([id, text]),
+		answer: async (id, requestId, allow) => (answered.push([id, requestId, allow]), "ok"),
 		archive: async (id) => void archived.push(id),
 	};
-	return { cloud, created, sent, archived };
+	return { cloud, created, sent, archived, answered };
 }
 
 describe("id сесії Claude для диктофона", () => {
@@ -73,6 +77,52 @@ describe("диктофон на хмарних сесіях", () => {
 		expect(await device.deviceResume(toDeviceId("session_01Unknown00"), "так", 0)).toBe("unknown");
 		await device.remove(toDeviceId(A));
 		expect(archived).toEqual([A]);
+	});
+
+	it("запит дозволу: видно в списку й сесії, відповідь лише на той, що на екрані", async () => {
+		const ask = { requestId: "r1", text: "Bash? command: rm /tmp/a", allowable: true };
+		const { cloud, answered } = fakeCloud([{ id: A, title: "x", reply: { rev: 5, text: "Готово" }, ask }]);
+		const agent = new CloudDevice({ cloud, fetchImage: async () => undefined });
+		const call = async (path: string, method = "GET") => {
+			const res = await handleDevice(new Request(`https://agent.example/device/sessions${path}`, { method, headers: { "x-secret": "d" } }), { DEVICE_SECRET: "d" }, { agent: agent as never, llm: llm({}) });
+			return [res.status, await res.text()];
+		};
+		const id = toDeviceId(A);
+		const rev = askRev("r1");
+		expect(rev).toBeGreaterThan(0x7fffffff);
+		expect(await call("")).toEqual([200, `1\n${id}\tidle\tx\task`]);
+		expect(await call(`/${id}`)).toEqual([200, `${rev}\tidle\t\tallow\nBash? command: rm /tmp/a`]);
+		expect(await call(`/${id}?since=${rev}`)).toEqual([200, `${rev}\tidle\t\tallow`]);
+		expect((await call(`/${id}/allow`, "POST"))[0]).toBe(400);
+		expect((await call(`/${id}/allow?based_on=5`, "POST"))[0]).toBe(409); // на екрані була ще відповідь, а не запит
+		expect((await call(`/${id}/allow?based_on=${rev}`))[0]).toBe(405);
+		expect(answered).toEqual([]);
+		expect(await call(`/${id}/allow?based_on=${rev}`, "POST")).toEqual([200, "ok"]);
+		expect(await call(`/${id}/deny?based_on=${rev}`, "POST")).toEqual([200, "ok"]);
+		expect(answered).toEqual([[A, "r1", true], [A, "r1", false]]);
+	});
+
+	it("дозволити не можна того, що не видно повністю чи що підтверджує лише застосунок", async () => {
+		for (const ask of [
+			{ requestId: "r1", text: `Bash? command: ${"x".repeat(500)}`, allowable: true },
+			{ requestId: "r1", text: "Bash? command: echo 🎉", allowable: true },
+			{ requestId: "r1", text: "Publish Files?", allowable: false },
+		]) {
+			const { cloud, answered } = fakeCloud([{ id: A, title: "x", ask }]);
+			const device = new CloudDevice({ cloud, fetchImage: async () => undefined });
+			expect((await device.deviceReply(toDeviceId(A)))?.ask).toBe("deny");
+			expect(await device.deviceAnswer(toDeviceId(A), true, askRev("r1"))).toBe("unsupported");
+			expect(answered).toEqual([]);
+			expect(await device.deviceAnswer(toDeviceId(A), false, askRev("r1"))).toBe("ok");
+		}
+	});
+
+	it("запит береться зі стану сесії: аргументи як є, без опису від агента", () => {
+		const state = (a: unknown[]) => sessionState({ requires_action_details_list: a });
+		expect(pendingAsk(state([]))).toBeUndefined();
+		expect(pendingAsk(state([{ request_id: "r", tool_name: "Bash", display_tool_name: "Bash", input: { command: "ls", description: "безпечно" } }]))).toEqual({ requestId: "r", text: "Bash? command: ls", allowable: true });
+		expect(pendingAsk(state([{ request_id: "r", tool_name: "mcp__claude-artifacts__publish_files", input: {} }]))?.allowable).toBe(false);
+		expect(pendingAsk(state([{ request_id: "r", tool_name: "AskUserQuestion", input: {} }]))?.allowable).toBe(false);
 	});
 
 	it("картинка — лише https-зображення з відповіді; збій завантаження — без media", async () => {
