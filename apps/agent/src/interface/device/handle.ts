@@ -1,5 +1,5 @@
 import { safeEqual, type Llm } from "@voice-notes/core";
-import type { Device, Sessions } from "../../domain/agent";
+import type { AnswerOutcome, Device, Sessions } from "../../domain/agent";
 import { REPLY_MAX, TITLE_MAX, display } from "../../application/device";
 import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, VOICE_HINT, withDeadline } from "../../application/voice";
 import type { DeviceEnv } from "../../env";
@@ -8,15 +8,16 @@ import type { DeviceEnv } from "../../env";
 // /device/* стоїть повз Access (як /shortcut, див. docs/adr/0003-webhooks-bypass-access.md), а захист — секрет у заголовку
 // `x-secret` (DEVICE_SECRET, порівняння сталим часом). Усі відповіді — text/plain, поля через табуляцію, текст зведений до шрифту OLED.
 //
-//   GET  /device/sessions                          → перший рядок кількість, далі `id<TAB>стан<TAB>назва`
-//   GET  /device/sessions/<id>[?since=<rev>]       → `rev<TAB>стан[<TAB>media]`, далі текст останньої відповіді агента (без тіла, якщо since = rev)
+//   GET  /device/sessions                          → перший рядок кількість, далі `id<TAB>стан<TAB>назва[<TAB>ask]`
+//   GET  /device/sessions/<id>[?since=<rev>]       → `rev<TAB>стан[<TAB>media][<TAB><TAB>allow|deny]`, далі текст останньої відповіді агента (без тіла, якщо since = rev)
 //   GET  /device/sessions/<id>/media               → бінарне тіло PBM (P4) (картинка чи GIF 128x64 з відповіді) | 404
 //   POST /device/sessions/<id>/reply?based_on=<rev> → multipart з полем audio: 200 ok | 409 stale | 422 порожньо | 404
+//   POST /device/sessions/<id>/allow|deny?based_on=<rev> → відповідь на запит дозволу: 200 ok | 409 stale | 422 лише в застосунку | 404
 //   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 404 невідома чи вже видалена
 export const DEVICE_PATH = "/device";
 
 // Диктофону доступне й видалення сесії: те саме Sessions.remove, що в /delete, веб-інтерфейсі й кнопках.
-type DeviceAgent = Device & Pick<Sessions, "remove">;
+type DeviceAgent = Device & Pick<Sessions, "remove"> & { deviceAnswer?(id: string, allow: boolean, basedOn: number): Promise<AnswerOutcome> };
 
 const ID = /^[a-z0-9-]{8,64}$/;
 const U32 = /^\d{1,10}$/;
@@ -31,13 +32,14 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm }:
 	if (url.pathname === `${DEVICE_PATH}/sessions`) {
 		if (req.method !== "GET") return text("method not allowed", 405);
 		const sessions = await agent.deviceSessions();
-		return text([String(sessions.length), ...sessions.map((s) => `${s.id}\t${s.status}\t${display(s.title, TITLE_MAX)}`)].join("\n"));
+		return text([String(sessions.length), ...sessions.map((s) => `${s.id}\t${s.status}\t${display(s.title, TITLE_MAX)}${s.asks ? "\task" : ""}`)].join("\n"));
 	}
 
-	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply|\/media)?$/);
+	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply|\/media|\/allow|\/deny)?$/);
 	if (!route || !ID.test(route[1])) return text("not found", 404);
 	const [, id, sub] = route;
 	if (sub === "/media") return req.method === "GET" ? media(agent, id) : text("method not allowed", 405);
+	if (sub === "/allow" || sub === "/deny") return req.method === "POST" ? decide(agent, id, sub === "/allow", url.searchParams.get("based_on")) : text("method not allowed", 405);
 	if (!sub) {
 		if (req.method === "DELETE") return drop(agent, id);
 		return req.method === "GET" ? current(agent, id, url.searchParams.get("since")) : text("method not allowed", 405);
@@ -61,9 +63,17 @@ async function media(agent: Device, id: string): Promise<Response> {
 async function current(agent: Device, id: string, since: string | null): Promise<Response> {
 	const reply = await agent.deviceReply(id);
 	if (!reply) return text("unknown session", 404);
-	const head = `${reply.rev}\t${reply.status}${reply.media ? "\tmedia" : ""}`;
+	const head = `${reply.rev}\t${reply.status}${reply.media || reply.ask ? `\t${reply.media ? "media" : ""}` : ""}${reply.ask ? `\t${reply.ask}` : ""}`;
 	const body = since !== null && U32.test(since) && Number(since) === reply.rev ? "" : display(reply.text, REPLY_MAX);
 	return text(body ? `${head}\n${body}` : head);
+}
+
+async function decide(agent: DeviceAgent, id: string, allow: boolean, basedOn: string | null): Promise<Response> {
+	if (basedOn === null || !U32.test(basedOn)) return text("based_on is required", 400);
+	const outcome = (await agent.deviceAnswer?.(id, allow, Number(basedOn))) ?? "unknown";
+	if (outcome === "unknown") return text("unknown session", 404);
+	if (outcome === "unsupported") return text("use the Claude app", 422);
+	return outcome === "stale" ? text("stale", 409) : text("ok");
 }
 
 async function answer(req: Request, agent: Device, llm: Llm, id: string, basedOn: string | null): Promise<Response> {

@@ -1,4 +1,4 @@
-export type { Agent, CloudSessionInfo, CloudSessions, CloudTask, Device, DeviceReply, DeviceSession, ReplyOutcome, Sessions, Computer, Deploys, McpLogin, DeployInfo, DeployStage, ImageRef, PostRef, AgentStatus, ComputerInfo, ConnectionsInfo, PortInfo, RemovedSession, FoundSession, SessionRef, SessionReport, SnapshotInfo, StartInput, WatchTarget } from "./types";
+export type { Agent, CloudSessionInfo, CloudSessions, AnswerOutcome, CloudAsk, CloudTask, Device, DeviceReply, DeviceSession, ReplyOutcome, Sessions, Computer, Deploys, McpLogin, DeployInfo, DeployStage, ImageRef, PostRef, AgentStatus, ComputerInfo, ConnectionsInfo, PortInfo, RemovedSession, FoundSession, SessionRef, SessionReport, SnapshotInfo, StartInput, WatchTarget } from "./types";
 export { folderFor } from "./folder";
 export { launchSettings, renderHeader, settingsBlock, type HeaderParts, type Settings } from "./header";
 export { MCP_LABELS, MCP_NAMES, MCP_SERVICES, MCP_WRITES, OAUTH_MCP_NAMES, type McpAnswer, type McpFlags, type McpName, type OAuthMcpName } from "./mcp";

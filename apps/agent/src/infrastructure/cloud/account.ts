@@ -1,6 +1,7 @@
 // СПАЙК (docs/cloud-sessions.md, «Звичайні сесії через HTTP API»): власний вхід воркера в claude.ai і виклики недокументованого
 // API хмарних сесій, яким користується CLI `claude`. Формати записано з трафіку й коду CLI 2.1.318: можуть змінитися без попередження.
 // Токени живуть лише в сховищі Durable Object і назовні (у відповіді API воркера) не віддаються.
+import type { CloudAsk } from "../../domain/agent";
 
 // Константи CLI (`claude`): клієнт OAuth, сторінка входу claude.ai, обмін і оновлення токена, сторінка з кодом для ручного вставлення
 export const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -187,11 +188,10 @@ export class ClaudeAccount {
 
 	// Відповідь на запит дозволу (Allow / Deny) — подія control_response, як у stream-json протоколі Claude Code. Дозвіл одноразовий і лише
 	// на той запит, який бачила людина: якщо його вже закрито чи сесія питає інше — "stale", нічого не шлемо.
-	// Питання з варіантами (AskUserQuestion) так не дозволяємо: йому потрібна відповідь, а не згода.
 	async answer(sessionId: string, requestId: string, allow: boolean): Promise<"ok" | "stale" | "unsupported"> {
-		const pending = (await this.session(sessionId)).requiresAction.map((a) => a as { request_id?: string; tool_name?: string; input?: unknown }).find((a) => a.request_id === requestId);
+		const pending = (await this.session(sessionId)).requiresAction.map((a) => a as PendingAction).find((a) => a.request_id === requestId);
 		if (!pending) return "stale";
-		if (allow && pending.tool_name === "AskUserQuestion") return "unsupported";
+		if (allow && !allowable(pending)) return "unsupported";
 		const response = allow ? { behavior: "allow", updatedInput: pending.input ?? {} } : { behavior: "deny", message: "Власник відхилив запит" };
 		const t = await this.tokens();
 		await this.#json("POST", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events`, t, {
@@ -271,6 +271,21 @@ export function loginReminder(status: AuthStatus, now: number, loginUrl: string)
 export function sessionState(s: Record<string, unknown>): SessionState {
 	const pick = (k: string) => (typeof s[k] === "string" ? (s[k] as string) : undefined);
 	return { id: pick("id"), title: pick("title"), status: pick("status"), bucket: pick("status_bucket"), worker: pick("worker_status"), line: pick("status_line"), connection: pick("connection_status"), lastEventAt: pick("last_event_at") ?? pick("updated_at"), url: pick("session_url"), requiresAction: Array.isArray(s.requires_action_details_list) ? s.requires_action_details_list : [] };
+}
+
+export type PendingAction = { request_id?: string; tool_name?: string; display_tool_name?: string; input?: unknown };
+
+// Питанню з варіантами потрібна відповідь, а не згода; сервер артефактів вимагає ще й власного підтвердження в застосунку
+// (перевірено: після allow — «MCP tool call requires approval»).
+const allowable = (a: PendingAction) => a.tool_name !== "AskUserQuestion" && !a.tool_name?.startsWith("mcp__claude-artifacts__");
+
+// Перший запит сесії для людини: інструмент і всі аргументи як є. Опис дії (description) пише сам агент, тож за згоду він не править.
+export function pendingAsk(s: SessionState): CloudAsk | undefined {
+	const a = s.requiresAction[0] as PendingAction | undefined;
+	if (!a?.request_id) return undefined;
+	const { description: _, ...input } = (a.input ?? {}) as Record<string, unknown>;
+	const args = Object.entries(input).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+	return { requestId: a.request_id, text: [`${a.display_tool_name || a.tool_name || "?"}?`, ...args].join(" "), allowable: allowable(a) };
 }
 
 export class ApiError extends Error {

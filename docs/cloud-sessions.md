@@ -97,7 +97,7 @@ Access-токен оновлюється сам, коли до кінця стр
 
 ## Спайк: відповідь на запит дозволу (Allow / Deny)
 
-Мета: підтверджувати запити сесії з диктофона. `requires_action_details_list` містить `request_id`, `tool_name` і `input`. Воркер (`POST /api/cloud/sessions/<id>/answer`, JSON `{request_id, allow}`, за Access) шле в `/v1/code/sessions/<id>/events` подію `control_response`, як у stream-json протоколі Claude Code: `{subtype: "success", request_id, response: {behavior: "allow", updatedInput}}` або `{behavior: "deny", message}`. Чи приймає її хмарна сесія, ще не перевірено. Дозвіл діє на один запит; якщо запит змінився, воркер відповідає 409.
+Мета: підтверджувати запити сесії з диктофона. `requires_action_details_list` містить `request_id`, `tool_name` і `input`. Воркер (`POST /api/cloud/sessions/<id>/answer`, JSON `{request_id, allow}`, за Access) шле в `/v1/code/sessions/<id>/events` подію `control_response`, як у stream-json протоколі Claude Code: `{subtype: "success", request_id, response: {behavior: "allow", updatedInput}}` або `{behavior: "deny", message}`. Перевірено на проді: deny і allow діють для звичайних інструментів (`update_tag` у Sure). Для `publish_files` allow замало: сервер артефактів відповідає `MCP tool call requires approval`, тож публікацію підтверджує лише застосунок. Диктофон користується цим через `/device/sessions/<id>/allow|deny` (docs/agent-chat.md). Дозвіл діє на один запит; якщо запит змінився, воркер відповідає 409.
 
 ## Як воркер дізнається про відповіді: хук, а не опитування
 
