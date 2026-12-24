@@ -36,6 +36,7 @@ function fakeCloud(sessions: { id: string; title: string; status?: "working" | "
 		lastReply: async (id) => sessions.find((x) => x.id === id)?.reply,
 		send: async (id, text) => void sent.push([id, text]),
 		answer: async (id, requestId, allow) => (answered.push([id, requestId, allow]), "ok"),
+		answerQuestion: async () => "ok",
 		archive: async (id) => void archived.push(id),
 	};
 	return { cloud, created, sent, archived, answered };
@@ -103,6 +104,22 @@ describe("диктофон на хмарних сесіях", () => {
 		expect(await call(`/${id}/allow?based_on=${rev}`, "POST")).toEqual([200, "ok"]);
 		expect(await call(`/${id}/deny?based_on=${rev}`, "POST")).toEqual([200, "ok"]);
 		expect(answered).toEqual([[A, "r1", true], [A, "r1", false]]);
+	});
+
+	it("питання агента: видно в сесії, запис відповідає саме на нього, а не дописує репліку", async () => {
+		const ask = { requestId: "r1", text: "Який? 1) air; 2) recorder", allowable: false, question: true as const };
+		const { cloud, sent } = fakeCloud([{ id: A, title: "x", reply: { rev: 5, text: "Спершу гляну" }, ask }]);
+		const answerQuestion = vi.fn(async (_id: string, _requestId: string, _text: string) => "ok" as "ok" | "stale");
+		const device = new CloudDevice({ cloud: { ...cloud, answerQuestion }, fetchImage: async () => undefined });
+		const rev = askRev("r1");
+		expect(await device.deviceReply(toDeviceId(A))).toMatchObject({ rev, text: ask.text, ask: "deny" });
+		expect(await device.deviceResume(toDeviceId(A), "другий", 5)).toBe("stale");
+		expect(answerQuestion).not.toHaveBeenCalled();
+		expect(await device.deviceResume(toDeviceId(A), "другий", rev)).toBe("ok");
+		expect(answerQuestion).toHaveBeenCalledWith(A, "r1", "другий");
+		answerQuestion.mockResolvedValueOnce("stale");
+		expect(await device.deviceResume(toDeviceId(A), "другий", rev)).toBe("stale");
+		expect(sent).toEqual([]);
 	});
 
 	it("дозволити не можна того, що не видно повністю чи що підтверджує лише застосунок", async () => {

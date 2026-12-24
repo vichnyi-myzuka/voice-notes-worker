@@ -171,7 +171,8 @@ export type Device = {
 // Реалізує infrastructure/cloud; id — id сесії Claude (`session_…`). Усе береться з самого Claude, воркер зберігає лише список проєктів.
 export type CloudTask = { text: string; title?: string; repo?: string; branch?: string; model?: string };
 // Запит дозволу, на якому зупинилась сесія: що саме просить (інструмент і його аргументи). allowable — чи діє дозвіл через API.
-export type CloudAsk = { requestId: string; text: string; allowable: boolean };
+// question: це питання агента з варіантами (AskUserQuestion), на нього відповідають словами (answerQuestion).
+export type CloudAsk = { requestId: string; text: string; allowable: boolean; question?: true };
 export type CloudSessionInfo = { id: string; title: string; status: AgentStatus; asks?: boolean; ask?: CloudAsk };
 export type CloudSessions = {
 	create(task: CloudTask): Promise<{ id?: string; url?: string }>;
@@ -190,6 +191,8 @@ export type CloudSessions = {
 	tellProject(id: string, text: string): Promise<void>;
 	// Одноразова відповідь на запит дозволу; "stale" — сесія вже питає не це
 	answer(id: string, requestId: string, allow: boolean): Promise<"ok" | "stale" | "unsupported">;
+	// Відповідь словами на питання агента
+	answerQuestion(id: string, requestId: string, text: string): Promise<"ok" | "stale" | "unsupported">;
 	archive(id: string): Promise<void>;
 };
 

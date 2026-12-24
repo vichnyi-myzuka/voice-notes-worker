@@ -97,6 +97,10 @@ export class CloudDevice implements DevicePort {
 		if (!id || !reply) return "unknown";
 		if (reply.project) return await this.deps.cloud.tellProject(id, text), "ok";
 		if (reply.rev !== basedOn) return "stale";
+		// На екрані питання агента: сесія стоїть, доки не отримає відповідь саме на нього, звичайна репліка її не зрушить
+		const ask = reply.ask && (await this.deps.cloud.info(id))?.ask;
+		if (ask && askRev(ask.requestId) !== basedOn) return "stale";
+		if (ask?.question) return (await this.deps.cloud.answerQuestion(id, ask.requestId, text)) === "ok" ? "ok" : "stale";
 		await this.deps.cloud.send(id, text);
 		return "ok";
 	}
