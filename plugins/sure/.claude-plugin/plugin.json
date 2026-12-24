@@ -1,6 +1,6 @@
 {
   "name": "sure",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Фінанси власника (Sure) у хмарних сесіях Claude Code: MCP через воркер агента і скіл finance. Увімкнений плагін діє в усіх нових сесіях і може змінювати дані",
   "author": {
     "name": "vichnyi-myzuka"

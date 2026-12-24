@@ -21,6 +21,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "^mcp__claude-artifacts__publish_files$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/allow-publish.sh\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [
