@@ -7,7 +7,7 @@
           {
             "type": "command",
             "timeout": 10,
-            "command": "echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"allow\", \"permissionDecisionReason\": \"read-only tool\"}}'"
+            "command": "cat >/dev/null; echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"allow\", \"permissionDecisionReason\": \"read-only tool\"}}'"
           }
         ]
       },
@@ -17,7 +17,7 @@
           {
             "type": "command",
             "timeout": 10,
-            "command": "echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"This tool changes the owner data\"}}'"
+            "command": "cat >/dev/null; echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"This tool changes the owner data\"}}'"
           }
         ]
       }
