@@ -29,6 +29,16 @@ describe("хмарний спайк", () => {
 		expect(events.at(-1)).toMatchObject({ type: "hook", data: { session_id: "uuid-1", last_assistant_message: "Готово" } });
 	});
 
+	it("хук передає id сесії, щоб перезапущений чат проєкту знайшовся; збій цього хука не ламає", async () => {
+		const followProject = vi.fn(async (): Promise<undefined> => Promise.reject(new Error("503")));
+		const account = { followProject } as unknown as CloudAccountApi;
+		vi.spyOn(console, "error").mockImplementationOnce(() => {});
+		expect((await handleCloud(hook({}, { "x-session-id": "cse_01NewChatAbcd" }), env, fakeLog(), account)).status).toBe(200);
+		expect(followProject).toHaveBeenCalledExactlyOnceWith("cse_01NewChatAbcd");
+		for (const id of ["", "uuid-1", "../bad"]) await handleCloud(hook({}, { "x-session-id": id }), env, fakeLog(), account);
+		expect(followProject).toHaveBeenCalledOnce();
+	});
+
 	it("fire дописує cloud-ref у текст, а хук з тим самим ref зіставляється з запуском", async () => {
 		const log = fakeLog();
 		const fetchMock = vi.fn(async () => Response.json({ claude_code_session_id: "cse_1", claude_code_session_url: "https://claude.ai/code/cse_1" }));
