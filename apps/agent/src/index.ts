@@ -3,7 +3,7 @@ import type { Env } from "./env";
 import { cloudLog, cloudSessions } from "./infrastructure/cloud";
 import { firmware } from "./infrastructure/firmware";
 import { workersLlm } from "@voice-notes/core";
-import { CLOUD_API_PATH, CLOUD_FIRMWARE_PATH, CLOUD_HOOK_PATH, CLOUD_MCP_PATH, MCP_PATH, SHORTCUT_PATH, handleCloud, handleCloudFirmware, handleCloudMcp, handleMcp, handleShortcut } from "./interface/cloud";
+import { CLOUD_API_PATH, CLOUD_FIRMWARE_PATH, CLOUD_HOOK_PATH, CLOUD_MCP_PATH, CLOUD_MEDIA_PATH, MCP_PATH, SHORTCUT_PATH, handleCloud, handleCloudFirmware, handleCloudMcp, handleCloudMedia, handleMcp, handleShortcut } from "./interface/cloud";
 import { CloudDevice } from "./application/device";
 import { parseRepos } from "./application/task";
 import { DEVICE_PATH, handleDevice } from "./interface/device";
@@ -38,6 +38,7 @@ export default {
 		if (url.pathname.startsWith(MCP_PATH)) return handleMcp(req, env, cloudLog(env.CLOUD_LOG)); // конектори claude.ai (Sure, Сільпо), вхід через Access Managed OAuth
 		if (url.pathname.startsWith(CLOUD_MCP_PATH)) return handleCloudMcp(req, env, cloudLog(env.CLOUD_LOG)); // ті самі сервіси для плагінів sure і silpo в хмарних сесіях
 		if (url.pathname.startsWith(CLOUD_FIRMWARE_PATH)) return handleCloudFirmware(req, env, firmware(env)); // recorder-build із хмарних сесій
+		if (url.pathname.startsWith(CLOUD_MEDIA_PATH)) return handleCloudMedia(req, env, cloudSessions(env.CLOUD_LOG)); // картинки для диктофона із хмарних сесій
 		if (url.pathname === CLOUD_HOOK_PATH || url.pathname.startsWith(CLOUD_API_PATH)) {
 			const cloud = cloudLog(env.CLOUD_LOG); // один DO: журнал маршруту, вхід у claude.ai і вхід у Сільпо
 			return handleCloud(req, env, cloud, cloud, cloud);

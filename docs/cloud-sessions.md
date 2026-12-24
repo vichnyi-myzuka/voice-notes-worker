@@ -139,8 +139,16 @@ DO ставить alarm на межу строку входу мінус 3 дн�
 - **Shortcut** (`POST /shortcut`, `interface/cloud/shortcut.ts`): Whisper → роутер (`application/task`, `startCloudTask`: репозиторій, гілка `agent/<тип-назва>`, назва, модель; за замовчуванням sonnet) → `CloudSessions.create` → у відповідь посилання на сесію (Shortcut відкриває його).
 - **Диктофон** (`/device/*`, формат той самий): `CloudDevice` (`application/device/cloud.ts`) поверх порту `CloudSessions` (`domain/agent`, реалізація — `cloudSessions` в `infrastructure/cloud`). Список — `GET /v1/code/sessions` (без архівованих), стан — `status_bucket`/`worker_status`, відповідь і `rev` — найновіша репліка в `GET /v1/code/sessions/<id>/events?sort_order=desc` і її `sequence_num` (на `/v1/sessions/…/events` `sort_order` не діє), уточнення — `send`, видалення — `POST /v1/code/sessions/<id>/archive` (з коду CLI; 409 — уже архівовано). id для диктофона — id сесії без `session_`, велика літера X → `-x`. Воркер нічого не зберігає.
 - `cse_…` (з `fire`) і `session_…` — той самий id з різними префіксами.
-- Картинки для диктофона — лише https-зображення з відповіді (файли VM сесії недоступні).
+- Картинки для диктофона: перше https-зображення з відповіді, інакше файл, який сесія надіслала сама (нижче, «Картинки для диктофона»).
 - Роутерні прапорці MCP (`sure`, `silpo`…) для хмари ігноруються: сервіси вмикаються конекторами claude.ai.
+
+## Картинки для диктофона
+
+Файли VM воркеру недоступні, приватні артефакти теж, а повідомлення в чатах і гілках проєктів не приймають Markdown-картинок. Тому сесія надсилає файл сама: скіл `dictaphone-image` (`send-image.sh ФАЙЛ`) → `POST ${AGENT_URL}/device/cloud/media/<id сесії>` (`x-secret` додає проксі, id — `CLAUDE_CODE_REMOTE_SESSION_ID`). Воркер (`interface/cloud/media.ts`) приймає PNG, JPEG чи GIF до 5 МБ, одразу зводить до однобітного PBM 128x64 (оригінал не зберігається) і кладе в DO `CloudLog` (`infrastructure/cloud/images.ts`): лише остання картинка на сесію, не довше доби, архівування сесії її видаляє.
+
+Віддає її тільки `GET /device/sessions/<id>/media` за `DEVICE_SECRET`, публічного посилання немає. Діє однаково для сесій, чатів проєктів і гілок. Доки картинка збережена, View доступний і з новішими відповідями; https-зображення в самій відповіді важливіше. Поки сесія чекає дозволу чи відповіді на питання, View немає (меню диктофона зайняте варіантами).
+
+**Компроміс.** `x-secret` спільний для сесій середовища, тож сесія технічно може надіслати картинку й для чужої; прочитати чужу не може.
 
 ## Плагін `agent`
 
@@ -149,6 +157,7 @@ DO ставить alarm на межу строку входу мінус 3 дн�
 - `instructions.md`: інструкції агента (замість `payload/AGENTS.md` контейнера); хук `SessionStart` виводить їх у контекст сесії.
 - `skills/`: `grilling`, `grill-me`, `tdd`, `diagnosing-bugs`, `codebase-design`, `code-review`, переписані під інструменти Claude Code. Контейнерна копія живе до видалення контейнера.
 - `scripts/guard.sh` (`PreToolUse`): забороняє мерж PR (`gh pr merge`, REST, MCP) і push у `main`/`master`. Це захист від випадковості, а не межа безпеки: агент діє від імені власника, а ruleset не вимагає схвалень. Тести — `apps/agent/test/cloud-guard.test.ts`.
+- Скіл `dictaphone-image` зі скриптом `send-image.sh`: картинка з VM на диктофон (вище).
 - Скіл `recorder-firmware` зі скриптом `recorder-build.sh`: збірка й публікація прошивки диктофона (нижче). Теки `bin/` у плагіні бути не може: claude.ai такий плагін мовчки не оновлює (причину видно в стані синхронізації маркетплейсу), а `claude plugin validate` про це не каже.
 - `scripts/stop.sh` (`Stop`): шле відповідь на `/device/cloud/hook`.
 

@@ -204,6 +204,9 @@ export type CloudSessions = {
 	// Відповідь на питання агента: номер варіанта (з 0) чи слова; "unsupported" — такого варіанта нема
 	answerQuestion(id: string, requestId: string, step: number, reply: string | number): Promise<"ok" | "stale" | "unsupported">;
 	archive(id: string): Promise<void>;
+	// Картинка, яку сесія сама надіслала для диктофона (тіло PBM); зберігається лише остання і не довше доби
+	saveImage(id: string, media: Uint8Array): Promise<void>;
+	image(id: string): Promise<Uint8Array | undefined>;
 };
 
 // Усе разом: те, що реалізує адаптер (infrastructure/container). Обробники беруть лише потрібну частину.

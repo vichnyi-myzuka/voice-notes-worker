@@ -3,6 +3,7 @@ import { tgSendMessage } from "@voice-notes/core";
 import type { ChatEnv } from "../../env";
 import type { CloudSessions, CloudThread } from "../../domain/agent";
 import { CLOUD_SILPO_PATH, silpoLogin } from "../logins";
+import { SessionImages } from "./images";
 import { voiceMessage } from "./projects";
 import { isCard, threadMessage } from "./threads";
 import { ApiError, ClaudeAccount, agentStatus, loginReminder, pendingAsk, threadAsk, type AuthStatus, type NewSessionInput, type SavedProject, type SessionEvent, type SessionState, type ThreadState } from "./account";
@@ -62,6 +63,7 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 		delete: (k) => this.ctx.storage.delete(`account:${k}`),
 	});
 
+	#images = new SessionImages(this.ctx.storage);
 	#silpo = silpoLogin(this.ctx.storage, `${CLOUD_SILPO_PATH}callback`);
 	#silpoFresh?: Promise<string | undefined>;
 
@@ -155,8 +157,15 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	lastReply(sessionId: string) {
 		return this.#account.lastReply(sessionId);
 	}
-	archive(sessionId: string) {
-		return this.#account.archive(sessionId);
+	async archive(sessionId: string) {
+		await this.#account.archive(sessionId);
+		await this.#images.drop(sessionId);
+	}
+	saveImage(sessionId: string, media: Uint8Array) {
+		return this.#images.save(sessionId, media);
+	}
+	image(sessionId: string) {
+		return this.#images.get(sessionId);
 	}
 
 	silpoLoginUrl(origin: string) {
@@ -241,6 +250,8 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 		answer: (id, requestId, allow) => (isCard(requestId) ? (allow ? Promise.resolve("unsupported" as const) : stub.answerCard(id, requestId, undefined)) : stub.answer(id, requestId, allow)),
 		answerQuestion: (id, requestId, step, reply) => (isCard(requestId) ? stub.answerCard(id, requestId, reply) : stub.answerQuestion(id, requestId, step, reply)),
 		archive: (id) => stub.archive(id),
+		saveImage: (id, media) => stub.saveImage(id, media),
+		image: (id) => stub.image(id),
 	};
 }
 

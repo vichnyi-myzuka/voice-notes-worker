@@ -96,6 +96,7 @@ describe("проєкти: диктофон", () => {
 			lastReply: async () => ({ rev: 3, text: "сесія" }),
 			tellProject: async (id: string, text: string) => void told.push([id, text]),
 			archive: async (id: string) => void archived.push(id),
+			image: async () => undefined,
 		} as unknown as CloudSessions;
 		const agent = new CloudDevice({ cloud, fetchImage: async () => undefined });
 		const llm = { transcribe: async () => "що там з PR" } as unknown as Llm;
