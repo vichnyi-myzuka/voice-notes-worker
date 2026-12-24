@@ -1,0 +1,82 @@
+<title>Витрати на продукти</title>
+<style>
+/* Токени: кольори бери лише звідси (світла, темна). Тему задає застосунок Claude (data-theme) або система. */
+:root {
+  color-scheme: light dark;
+  --background: light-dark(oklch(1 0 0), oklch(0.145 0 0)); --foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+  --card: light-dark(oklch(1 0 0), oklch(0.205 0 0)); --muted-foreground: light-dark(oklch(0.5 0 0), oklch(0.708 0 0));
+  --border: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%));
+  --positive: light-dark(oklch(0.5 0.15 150), oklch(0.72 0.17 150)); --negative: light-dark(oklch(0.577 0.245 27), oklch(0.704 0.191 22));
+  --chart-1: light-dark(oklch(0.623 0.214 259.8), oklch(0.707 0.165 254)); --chart-2: light-dark(oklch(0.696 0.17 162), oklch(0.765 0.15 162));
+  --chart-3: light-dark(oklch(0.769 0.188 70), oklch(0.828 0.16 80)); --chart-4: light-dark(oklch(0.606 0.25 292), oklch(0.714 0.19 293));
+  --chart-5: light-dark(oklch(0.645 0.246 16), oklch(0.712 0.19 14));
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--background); color: var(--foreground); font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 72rem; margin: 0 auto; padding: 2rem 1rem; display: grid; gap: 1.5rem; }
+h1 { font-size: 1.5rem; line-height: 1.3; font-weight: 600; letter-spacing: -.02em; margin: 0; }
+h2 { font-size: .875rem; font-weight: 500; margin: 0; }
+p { margin: 0; }
+.muted { color: var(--muted-foreground); }
+.kpis { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); }
+.charts { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: .625rem; padding: 1.25rem; min-width: 0; }
+.wide { grid-column: 1 / -1; }
+.num { font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.good, .bad { font-size: .75rem; font-weight: 500; }
+.good { color: var(--positive); } .bad { color: var(--negative); }
+/* Стовпці за часом */
+.cols { display: flex; gap: .5rem; height: 16rem; margin-top: 1rem; }
+.cols > div { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: .25rem; font-size: .75rem; }
+.cols i { width: 100%; max-width: 3.5rem; background: var(--chart-1); border-radius: .25rem .25rem 0 0; }
+/* Порівняння категорій */
+.bars { display: grid; gap: .75rem; margin-top: 1rem; }
+.bars > div { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1rem; }
+.bars i { grid-column: 1 / -1; height: .5rem; border-radius: .25rem; background: var(--chart-2); }
+.scroll { overflow-x: auto; margin-top: .75rem; }
+table { width: 100%; border-collapse: collapse; }
+th { font-weight: 500; color: var(--muted-foreground); }
+th, td { padding: .625rem .75rem; text-align: left; border-bottom: 1px solid var(--border); }
+tr:last-child td { border-bottom: 0; }
+.r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+</style>
+<main>
+  <header>
+    <h1>Витрати на продукти</h1>
+    <p class="muted">Липень–грудень 2026, приклад даних</p>
+  </header>
+  <section class="kpis" id="kpis"></section>
+  <section class="charts">
+    <div class="card"><h2>Витрати за місяцями</h2><p class="muted">Сума чеків, ₴</p><div class="cols" id="months"></div></div>
+    <div class="card"><h2>Категорії</h2><p class="muted">Сума за весь період, ₴</p><div class="bars" id="categories"></div></div>
+    <div class="card wide"><h2>Найбільші чеки</h2><div class="scroll"><table><thead><tr><th>Дата</th><th>Магазин</th><th class="r">Сума</th></tr></thead><tbody id="receipts"></tbody></table></div></div>
+  </section>
+</main>
+<script>
+// Дані вбудовано й уже агреговано: сторінка не ходить у мережу.
+const data = {
+  kpis: [
+    { label: "Усього", value: 52400 },
+    { label: "За грудень", value: 9800, delta: "+8 % до листопада", good: false },
+    { label: "Середній чек", value: 640, delta: "−5 % до листопада", good: true },
+  ],
+  months: [["лип.", 8100], ["серп.", 7900], ["вер.", 8600], ["жовт.", 8900], ["лист.", 9100], ["груд.", 9800]],
+  categories: [["М'ясо й риба", 15200], ["Овочі та фрукти", 12100], ["Молочне", 9400], ["Бакалія", 8300], ["Інше", 7400]],
+  receipts: [["2026-12-19", "Сільпо, центр", 2140], ["2026-11-28", "Сільпо, вокзал", 1890], ["2026-10-03", "Сільпо, центр", 1760]],
+};
+const money = (n) => new Intl.NumberFormat("uk-UA", { style: "currency", currency: "UAH", currencyDisplay: "narrowSymbol", maximumFractionDigits: 0 }).format(n);
+const short = (n) => new Intl.NumberFormat("uk-UA", { notation: "compact", maximumFractionDigits: 1 }).format(n);
+const day = (d) => new Date(`${d}T00:00`).toLocaleDateString("uk-UA", { day: "numeric", month: "long", year: "numeric" });
+// Рядки з даних стають текстом, а не розміткою
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); e.className = cls; e.append(...kids); return e; };
+const fill = (id, kids) => document.getElementById(id).replaceChildren(...kids);
+const bar = (prop, share) => { const i = el("i", ""); i.style[prop] = `${share}%`; return i; };
+const max = (rows) => Math.max(...rows.map((r) => r[1]));
+
+fill("kpis", data.kpis.map((k) => el("div", "card", el("p", "muted", k.label), el("div", "num", money(k.value)), k.delta ? el("div", k.good ? "good" : "bad", k.delta) : "")));
+fill("months", data.months.map(([m, v]) => el("div", "", el("span", "", short(v)), bar("height", (v / max(data.months)) * 80), el("span", "muted", m))));
+fill("categories", data.categories.map(([c, v]) => el("div", "", el("span", "", c), el("span", "r", money(v)), bar("width", (v / max(data.categories)) * 100))));
+fill("receipts", data.receipts.map(([d, s, v]) => el("tr", "", el("td", "", day(d)), el("td", "", s), el("td", "r", money(v)))));
+</script>
