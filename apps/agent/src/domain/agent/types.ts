@@ -151,8 +151,8 @@ export type DeviceSession = { id: string; status: AgentStatus; title: string; as
 // ask: замість відповіді показано запит дозволу (text і rev — його): "allow" — можна дозволити чи відхилити, "deny" — лише відхилити
 // (дозволити можна тільки в застосунку Claude).
 // options: ask — питання агента, це назви його варіантів (deny відхиляє саме питання).
-// project: це чат проєкту: відповідь приймається на будь-який rev, видалити його з диктофона не можна.
-export type DeviceReply = { rev: number; status: AgentStatus; text: string; media: boolean; ask?: "allow" | "deny"; options?: string[]; project?: true };
+// project: це чат проєкту: відповідь приймається на будь-який rev. Ні його, ні гілку проєкту (thread) з диктофона не видалити.
+export type DeviceReply = { rev: number; status: AgentStatus; text: string; media: boolean; ask?: "allow" | "deny"; options?: string[]; project?: true; thread?: true };
 export type AnswerOutcome = ReplyOutcome | "unsupported";
 export type ReplyOutcome = "ok" | "stale" | "unknown";
 
@@ -169,13 +169,15 @@ export type Device = {
 };
 
 // Хмарні сесії Claude: агенти працюють у застосунку Claude (claude.ai/code), воркер лише створює сесії й читає їх для диктофона.
-// Реалізує infrastructure/cloud; id — id сесії Claude (`session_…`). Усе береться з самого Claude, воркер зберігає лише список проєктів.
+// Реалізує infrastructure/cloud; id — id сесії Claude (`session_…`). Усе береться з самого Claude, воркер зберігає лише проєкти, id їхніх гілок і останнє прочитане в них.
 export type CloudTask = { text: string; title?: string; repo?: string; branch?: string; model?: string };
 // Запит дозволу, на якому зупинилась сесія: що саме просить (інструмент і його аргументи). allowable — чи діє дозвіл через API.
 // question: це питання агента з варіантами, на нього відповідають номером варіанта чи словами (answerQuestion). Кілька питань одного
 // запиту йдуть по черзі, step — номер поточного.
 export type CloudAsk = { requestId: string; text: string; allowable: boolean; question?: { step: number; options: string[] } };
 export type CloudSessionInfo = { id: string; title: string; status: AgentStatus; asks?: boolean; ask?: CloudAsk };
+// Гілка проєкту claude.ai. ask — запит дозволу або картка рішення; post — останнє повідомлення Claude в гілці; done — роботу завершено.
+export type CloudThread = CloudSessionInfo & { post?: { rev: number; text: string }; done: boolean; at?: string };
 export type CloudSessions = {
 	create(task: CloudTask): Promise<{ id?: string; url?: string }>;
 	// Найновіші першими, без архівованих
@@ -189,6 +191,12 @@ export type CloudSessions = {
 	projects(): Promise<{ id: string; name: string }[]>;
 	// Останнє повідомлення Claude в чаті проєкту
 	projectPost(id: string): Promise<{ rev: number; text: string } | undefined>;
+	// Гілки проєкту; cached — досить недавнього знімка
+	threads(project: string, cached: boolean): Promise<CloudThread[]>;
+	// undefined — це не гілка доданого проєкту
+	thread(id: string): Promise<CloudThread | undefined>;
+	// Голосове повідомлення власника в гілку проєкту
+	tellThread(id: string, text: string): Promise<void>;
 	// Голосове повідомлення власника в чат проєкту
 	tellProject(id: string, text: string): Promise<void>;
 	// Одноразова відповідь на запит дозволу; "stale" — сесія вже питає не це

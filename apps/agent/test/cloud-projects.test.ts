@@ -91,6 +91,8 @@ describe("проєкти: диктофон", () => {
 				return { id, title: "x", status: "working" as const, asks: true, ...(ask && { ask }) };
 			},
 			projectPost: async () => ({ rev: 7, text: "Злито." }),
+			threads: async () => [],
+			thread: async () => undefined,
 			lastReply: async () => ({ rev: 3, text: "сесія" }),
 			tellProject: async (id: string, text: string) => void told.push([id, text]),
 			archive: async (id: string) => void archived.push(id),

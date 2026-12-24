@@ -10,17 +10,18 @@ import type { DeviceEnv } from "../../env";
 //
 //   GET  /device/sessions                          → перший рядок кількість, далі `id<TAB>стан<TAB>назва[<TAB>ask]`
 //   GET  /device/projects                          → проєкти claude.ai, той самий формат; їхній id діє в усіх маршрутах /device/sessions/<id>
+//   GET  /device/projects/<id>                     → чат проєкту і його гілки, той самий формат; їхній id теж діє в /device/sessions/<id> | 404
 //   GET  /device/sessions/<id>[?since=<rev>]       → `rev<TAB>стан[<TAB>media][<TAB><TAB>allow|deny[<TAB>N]]`, далі рядок тексту останньої відповіді агента й N рядків
 //                                                     з варіантами відповіді на питання (без тіла, якщо since = rev)
 //   GET  /device/sessions/<id>/media               → бінарне тіло PBM (P4) (картинка чи GIF 128x64 з відповіді) | 404
 //   POST /device/sessions/<id>/reply?based_on=<rev> → multipart з полем audio: 200 ok | 409 stale | 422 порожньо | 404
 //   POST /device/sessions/<id>/allow|deny?based_on=<rev> → відповідь на запит дозволу: 200 ok | 409 stale | 422 лише в застосунку | 404
 //   POST /device/sessions/<id>/choose?based_on=<rev>&option=<n> → варіант (з 0) відповіді на питання агента: 200 ok | 409 stale | 422 нема такого | 404
-//   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 403 це проєкт | 404 невідома чи вже видалена
+//   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 403 це проєкт чи гілка | 404 невідома чи вже видалена
 export const DEVICE_PATH = "/device";
 
 // Диктофону доступне й видалення сесії: те саме Sessions.remove, що в /delete, веб-інтерфейсі й кнопках.
-type DeviceAgent = Device & Pick<Sessions, "remove"> & { deviceProjects?(): Promise<DeviceSession[]>; deviceAnswer?(id: string, allow: boolean, basedOn: number): Promise<AnswerOutcome>; deviceChoose?(id: string, option: number, basedOn: number): Promise<AnswerOutcome> };
+type DeviceAgent = Device & Pick<Sessions, "remove"> & { deviceProjects?(): Promise<DeviceSession[]>; deviceThreads?(project: string): Promise<DeviceSession[] | undefined>; deviceAnswer?(id: string, allow: boolean, basedOn: number): Promise<AnswerOutcome>; deviceChoose?(id: string, option: number, basedOn: number): Promise<AnswerOutcome> };
 
 const ID = /^[a-z0-9-]{8,64}$/;
 const U32 = /^\d{1,10}$/;
@@ -39,6 +40,12 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm }:
 	if (url.pathname === `${DEVICE_PATH}/projects`) {
 		if (req.method !== "GET") return text("method not allowed", 405);
 		return text(listing((await agent.deviceProjects?.()) ?? []));
+	}
+	const project = url.pathname.match(/^\/device\/projects\/([^/]+)$/)?.[1];
+	if (project) {
+		if (req.method !== "GET") return text("method not allowed", 405);
+		const threads = ID.test(project) ? await agent.deviceThreads?.(project) : undefined;
+		return threads ? text(listing(threads)) : text("unknown project", 404);
 	}
 
 	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply|\/media|\/allow|\/deny|\/choose)?$/);
@@ -60,7 +67,7 @@ async function drop(agent: DeviceAgent, id: string): Promise<Response> {
 	// remove на невідомій сесії мовчки нічого не робить, тож 404 визначаємо наперед (і без пробудження контейнера).
 	const reply = await agent.deviceReply(id);
 	if (!reply) return text("unknown session", 404);
-	if (reply.project) return text("project cannot be deleted here", 403);
+	if (reply.project || reply.thread) return text("project cannot be deleted here", 403);
 	await agent.remove(id);
 	return text("ok");
 }
