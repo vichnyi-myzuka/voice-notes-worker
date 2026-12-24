@@ -30,7 +30,7 @@ Trivial tasks (a typo, a one-line fix, a direct command, an answer to a question
 
 ## Dictaphone firmware
 
-For the `vichnyi-myzuka/recorder` repository use the `recorder-firmware` skill: firmware is built and published with `recorder-build`, and published only when the owner explicitly asks.
+For the `vichnyi-myzuka/recorder` repository use the `recorder-firmware` skill: firmware is built and published with its `recorder-build` script, and published only when the owner explicitly asks.
 
 ## The owner's data (MCP)
 

@@ -3,7 +3,13 @@ name: recorder-firmware
 description: Build, check and publish the dictaphone firmware (repository vichnyi-myzuka/recorder, ESP32-S3, Rust). Use after changing firmware code there, or when the owner asks to build, test, flash, upload or release the firmware.
 ---
 
-This VM has no ESP toolchain: do not install one. `recorder-build` (on PATH) sends your code to a separate builder through the owner's worker and streams its log. Run it inside the recorder checkout.
+This VM has no ESP toolchain: do not install one. The `recorder-build` script of this skill sends your code to a separate builder through the owner's worker and streams its log. Run it inside the recorder checkout:
+
+```sh
+sh "${CLAUDE_SKILL_DIR}/recorder-build.sh" [--publish | --publish-dirty | --status <job>]
+```
+
+Below, `recorder-build` means this command.
 
 - `recorder-build`: build plus checks (`cargo build --release`, stack check, tests, image). Uncommitted changes are included. Run it before you say firmware work is done, and fix what it reports. A normal build has exactly one linker warning (RWX); any other warning is new and must be fixed.
 - `recorder-build --publish`: the same, then signs and publishes to the OTA server. It needs a clean working tree: commit first.
