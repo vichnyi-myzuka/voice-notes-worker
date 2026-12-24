@@ -3,7 +3,7 @@ name: finance
 description: How to work with the owner's personal finance data in Sure (transactions, accounts, budgets, categories). Use before the first call to any Sure MCP tool, and for any question about the owner's money, spending, income or budgets.
 ---
 
-The owner keeps their money in Sure, a personal finance app. You reach it through the tools of the Sure connector (for example `get_transactions`, `get_accounts`, `get_balance_sheet`). Use them only when the task needs financial data.
+The owner keeps their money in Sure, a personal finance app. You reach it through the Sure MCP tools (this plugin's `sure` server, or the owner's Sure connector) (for example `get_transactions`, `get_accounts`, `get_balance_sheet`). Use them only when the task needs financial data.
 
 - Start from the question. Pick the narrowest tool and filters that answer it (period, account, category) instead of downloading everything; page through results only when the answer needs it.
 - Read first. Look at the data (accounts, categories, budgets) before concluding anything. Never invent numbers: every figure you state comes from a tool result, and you name the period and currency it covers.

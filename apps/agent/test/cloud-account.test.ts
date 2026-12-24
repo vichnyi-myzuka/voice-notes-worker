@@ -109,14 +109,12 @@ describe("сесії через HTTP API", () => {
 		expect(body.session_context.sources[0].url).toBe("https://github.com/owner/repo");
 		expect(body.session_context.outcomes[0].git_info.branches).toEqual(["agent/x"]);
 		expect(body.session_context).not.toHaveProperty("environment_variables");
-		expect(body.session_context).not.toHaveProperty("mcp_connector_ids");
 
 		const withEnv = stubFetch(() => Response.json({ id: "session_2" }));
-		await account.createSession({ text: "a", repo: "o/r", environmentId: "env_1", env: { SPIKE: "1" }, mcpServers: { wiki: { type: "http", url: "https://mcp.example/mcp" } }, connectors: ["c-1"] });
+		await account.createSession({ text: "a", repo: "o/r", environmentId: "env_1", env: { SPIKE: "1" }, mcpServers: { wiki: { type: "http", url: "https://mcp.example/mcp" } } });
 		const ctx = JSON.parse(withEnv[0].init.body as string).session_context;
 		expect(ctx.environment_variables).toEqual({ SPIKE: "1" });
 		expect(ctx.mcp_config).toEqual({ mcpServers: { wiki: { type: "http", url: "https://mcp.example/mcp" } } });
-		expect(ctx.mcp_connector_ids).toEqual(["c-1"]);
 	});
 
 	it("send дописує в сесію, помилка API несе статус", async () => {

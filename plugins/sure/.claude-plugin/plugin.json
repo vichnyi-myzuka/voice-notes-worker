@@ -1,7 +1,7 @@
 {
   "name": "sure",
-  "version": "0.1.0",
-  "description": "Фінанси власника (Sure) у хмарних сесіях Claude Code: скіл finance з правилами роботи з даними. Самі дані дає конектор Sure на claude.ai",
+  "version": "0.2.0",
+  "description": "Фінанси власника (Sure) у хмарних сесіях Claude Code: MCP через воркер агента і скіл finance. Увімкнений плагін діє в усіх нових сесіях і може змінювати дані",
   "author": {
     "name": "vichnyi-myzuka"
   },

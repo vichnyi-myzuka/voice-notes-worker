@@ -36,7 +36,7 @@ async function record(log: CloudLogStore, event: CloudEvent): Promise<void> {
 //   GET  /api/cloud/auth                → стан входу і журнал оновлень токена (без токенів)
 //   POST /api/cloud/auth/refresh        → примусове оновлення (перевірка ротації refresh-токена)
 //   POST /api/cloud/auth/logout         → забути вхід
-//   POST /api/cloud/sessions  JSON {text, repo, branch?, model?, environmentId?, env?, mcpServers?, connectors?} (або ті самі поля в query)
+//   POST /api/cloud/sessions  JSON {text, repo, branch?, model?, environmentId?, env?, mcpServers?} (або ті самі поля в query)
 //                                    → нова сесія; у текст дописується cloud-ref, як у fire, тож хук Stop зіставляється з нею
 //   POST /api/cloud/sessions/<id>/send?text=                  → дописати
 //   GET  /api/cloud/sessions/<id>                             → стан і стиснута історія
