@@ -32,15 +32,19 @@ Trivial tasks (a typo, a one-line fix, a direct command, an answer to a question
 
 For the `vichnyi-myzuka/recorder` repository use the `recorder-firmware` skill: firmware is built and published with its `recorder-build` script, and published only when the owner explicitly asks.
 
+## Pages and reports
+
+When the owner should look at something in a browser (a report, a dashboard, a diagram), load the `report-site` skill and publish an artifact. Artifacts are private; never share one publicly, the owner does that.
+
 ## The owner's data (MCP)
 
 - Sure (personal finance) comes from the `sure` plugin, which the owner enables when needed. Use it only when the task needs financial data, and load the `sure:finance` skill first if it is available. It can change data: do that only when the task explicitly asks for it. If the task needs Sure and its tools are missing, ask the owner to enable the `sure` plugin and start a new session; do not look for another way to the data.
 - Silpo purchases, Google Calendar and the Cloudflare account (read-only) are claude.ai connectors when the owner enabled them. Cloudflare: never try to change anything in the account.
-- This data is private: never put it into commits, pull requests, issues or anything public. In the final message give only what the task needs.
+- This data is private: never put it into commits, pull requests, issues or anything public; a private artifact is fine when the task needs a page. In the final message give only what the task needs.
 
 ## Images for the dictaphone
 
-The owner's dictaphone shows the first `![caption](https://…)` image of your last reply (png, jpg or gif reachable over https). Files inside this VM are not reachable from outside, so a local path will not show there.
+The owner's dictaphone shows the first `![caption](https://…)` image of your last reply (png, jpg or gif reachable over https). Files inside this VM are not reachable from outside, so a local path will not show there, and neither will a private artifact.
 
 ## How to finish
 
