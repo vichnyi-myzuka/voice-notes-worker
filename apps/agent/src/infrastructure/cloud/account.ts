@@ -2,7 +2,7 @@
 // API хмарних сесій, яким користується CLI `claude`. Формати записано з трафіку й коду CLI 2.1.318: можуть змінитися без попередження.
 // Токени живуть лише в сховищі Durable Object і назовні (у відповіді API воркера) не віддаються.
 import type { CloudAsk } from "../../domain/agent";
-import { groupProjects, projectChat, type ProjectChat, type ProjectsProbe } from "./projects";
+import { coordinatorId, lastPost, projectName, type ProjectEvent, type ProjectPost } from "./projects";
 
 // Константи CLI (`claude`): клієнт OAuth, сторінка входу claude.ai, обмін і оновлення токена, сторінка з кодом для ручного вставлення
 export const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -21,6 +21,7 @@ export type NewSessionInput = { text: string; repo?: string; title?: string; bra
 export type Storage = { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>; delete(key: string): Promise<boolean> };
 
 type Tokens = { access: string; refresh: string; expiresAt: number; refreshExpiresAt?: number; scope: string; orgUuid?: string; obtainedAt: number };
+export type SavedProject = { id: string; name: string };
 type Pending = { verifier: string; state: string; at: number };
 // Що показало кожне оновлення: чи прийшов новий refresh-токен і на скільки продовжено строки (без самих токенів)
 export type RefreshNote = { at: number; ok: boolean; rotated?: boolean; expiresIn?: number; refreshExpiresIn?: number; status?: number; error?: string };
@@ -219,18 +220,36 @@ export class ClaudeAccount {
 			.slice(0, limit);
 	}
 
-	// СПАЙК: проєкти серед останніх 100 сесій акаунта (той самий запит, що в listSessions, але з усіма полями для групування)
-	async projects(): Promise<ProjectsProbe> {
-		const t = await this.tokens();
-		const raw = await this.#json<{ data?: Record<string, unknown>[] }>("GET", "/v1/code/sessions?limit=100", t, { platform: "claude_code_sdk" });
-		return groupProjects((raw.data ?? []).map((x) => (x.response_shape as Record<string, unknown> | undefined) ?? x));
+	// Проєкти, додані власником (id сесії координатора); назва береться з назви його сесії
+	async savedProjects(): Promise<SavedProject[]> {
+		return (await this.storage.get<SavedProject[]>("projects")) ?? [];
 	}
 
-	// СПАЙК: що координатор проєкту писав останнім (останні 100 подій його сесії)
-	async projectChat(sessionId: string): Promise<ProjectChat> {
+	// undefined — вставлено не id чату проєкту (помилка мережі чи невідомий id — виняток)
+	async addProject(pasted: string): Promise<SavedProject | undefined> {
+		const id = coordinatorId(pasted);
+		const name = id && projectName((await this.session(id)).title);
+		if (!id || !name) return undefined;
+		const saved = (await this.savedProjects()).filter((p) => p.id !== id);
+		await this.storage.put("projects", [...saved, { id, name }]);
+		return { id, name };
+	}
+
+	async removeProject(id: string): Promise<void> {
+		await this.storage.put("projects", (await this.savedProjects()).filter((p) => p.id !== id));
+		await this.storage.delete(`post:${id}`);
+	}
+
+	// Останнє повідомлення Claude в чаті проєкту. Серед останніх 100 подій його може не бути (координатор стежить за гілками мовчки),
+	// тому попереднє знайдене зберігаємо.
+	async projectPost(id: string): Promise<ProjectPost | undefined> {
 		const t = await this.tokens();
-		const raw = await this.#json<{ data?: Parameters<typeof projectChat>[0] }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events?limit=100&sort_order=desc`, t, { platform: "claude_code_sdk" });
-		return projectChat(raw.data ?? []);
+		const raw = await this.#json<{ data?: ProjectEvent[] }>("GET", `/v1/code/sessions/${encodeURIComponent(id)}/events?limit=100&sort_order=desc`, t, { platform: "claude_code_sdk" });
+		const saved = await this.storage.get<ProjectPost>(`post:${id}`);
+		const post = lastPost(raw.data ?? []);
+		if (!post || (saved && saved.rev >= post.rev)) return saved;
+		await this.storage.put(`post:${id}`, post);
+		return post;
 	}
 
 	// Архівувати сесію (як «Archive» у застосунку; 409 — уже архівована)

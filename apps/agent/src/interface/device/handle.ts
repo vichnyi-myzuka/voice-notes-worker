@@ -1,5 +1,5 @@
 import { safeEqual, type Llm } from "@voice-notes/core";
-import type { AnswerOutcome, Device, Sessions } from "../../domain/agent";
+import type { AnswerOutcome, Device, DeviceSession, Sessions } from "../../domain/agent";
 import { REPLY_MAX, TITLE_MAX, display } from "../../application/device";
 import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, VOICE_HINT, withDeadline } from "../../application/voice";
 import type { DeviceEnv } from "../../env";
@@ -9,15 +9,16 @@ import type { DeviceEnv } from "../../env";
 // `x-secret` (DEVICE_SECRET, порівняння сталим часом). Усі відповіді — text/plain, поля через табуляцію, текст зведений до шрифту OLED.
 //
 //   GET  /device/sessions                          → перший рядок кількість, далі `id<TAB>стан<TAB>назва[<TAB>ask]`
+//   GET  /device/projects                          → проєкти claude.ai, той самий формат; їхній id діє в усіх маршрутах /device/sessions/<id>
 //   GET  /device/sessions/<id>[?since=<rev>]       → `rev<TAB>стан[<TAB>media][<TAB><TAB>allow|deny]`, далі текст останньої відповіді агента (без тіла, якщо since = rev)
 //   GET  /device/sessions/<id>/media               → бінарне тіло PBM (P4) (картинка чи GIF 128x64 з відповіді) | 404
 //   POST /device/sessions/<id>/reply?based_on=<rev> → multipart з полем audio: 200 ok | 409 stale | 422 порожньо | 404
 //   POST /device/sessions/<id>/allow|deny?based_on=<rev> → відповідь на запит дозволу: 200 ok | 409 stale | 422 лише в застосунку | 404
-//   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 404 невідома чи вже видалена
+//   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 403 це проєкт | 404 невідома чи вже видалена
 export const DEVICE_PATH = "/device";
 
 // Диктофону доступне й видалення сесії: те саме Sessions.remove, що в /delete, веб-інтерфейсі й кнопках.
-type DeviceAgent = Device & Pick<Sessions, "remove"> & { deviceAnswer?(id: string, allow: boolean, basedOn: number): Promise<AnswerOutcome> };
+type DeviceAgent = Device & Pick<Sessions, "remove"> & { deviceProjects?(): Promise<DeviceSession[]>; deviceAnswer?(id: string, allow: boolean, basedOn: number): Promise<AnswerOutcome> };
 
 const ID = /^[a-z0-9-]{8,64}$/;
 const U32 = /^\d{1,10}$/;
@@ -31,8 +32,11 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm }:
 	const url = new URL(req.url);
 	if (url.pathname === `${DEVICE_PATH}/sessions`) {
 		if (req.method !== "GET") return text("method not allowed", 405);
-		const sessions = await agent.deviceSessions();
-		return text([String(sessions.length), ...sessions.map((s) => `${s.id}\t${s.status}\t${display(s.title, TITLE_MAX)}${s.asks ? "\task" : ""}`)].join("\n"));
+		return text(listing(await agent.deviceSessions()));
+	}
+	if (url.pathname === `${DEVICE_PATH}/projects`) {
+		if (req.method !== "GET") return text("method not allowed", 405);
+		return text(listing((await agent.deviceProjects?.()) ?? []));
 	}
 
 	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply|\/media|\/allow|\/deny)?$/);
@@ -47,9 +51,13 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm }:
 	return req.method === "POST" ? answer(req, agent, llm, id, url.searchParams.get("based_on")) : text("method not allowed", 405);
 }
 
+const listing = (sessions: DeviceSession[]) => [String(sessions.length), ...sessions.map((s) => `${s.id}\t${s.status}\t${display(s.title, TITLE_MAX)}${s.asks ? "\task" : ""}`)].join("\n");
+
 async function drop(agent: DeviceAgent, id: string): Promise<Response> {
 	// remove на невідомій сесії мовчки нічого не робить, тож 404 визначаємо наперед (і без пробудження контейнера).
-	if (!(await agent.deviceReply(id))) return text("unknown session", 404);
+	const reply = await agent.deviceReply(id);
+	if (!reply) return text("unknown session", 404);
+	if (reply.project) return text("project cannot be deleted here", 403);
 	await agent.remove(id);
 	return text("ok");
 }

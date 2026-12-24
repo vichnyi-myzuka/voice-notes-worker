@@ -1,60 +1,148 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Llm } from "@voice-notes/core";
+import { CloudDevice, toDeviceId } from "../src/application/device";
+import type { CloudAsk, CloudSessions } from "../src/domain/agent";
 import type { Env } from "../src/env";
 import type { CloudAccountApi, CloudLogStore } from "../src/infrastructure/cloud";
-import { groupProjects, projectChat } from "../src/infrastructure/cloud/projects";
+import { ClaudeAccount, type Storage } from "../src/infrastructure/cloud/account";
+import { coordinatorId, lastPost, projectName, voiceMessage } from "../src/infrastructure/cloud/projects";
 import { handleCloud } from "../src/interface/cloud";
+import { handleDevice } from "../src/interface/device";
 
-const log: CloudLogStore = { add: async () => {}, list: async () => [] };
-const env = { LOCAL_DEV: "1" } as unknown as Env;
+// timingSafeEqual є лише в workerd: у Node мокаємо порівняння (мок за шляхом файлу в core).
+vi.mock("../../../packages/core/src/infrastructure/security", () => ({ safeEqual: async (a: string, b: string) => a === b }));
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("спайк: проєкти", () => {
-	it("групує гілки за координатором, решту рахує окремо", () => {
-		const probe = groupProjects([
-			{ id: "session_c1", title: 'Project coordinator ("Recorder")', status_bucket: "completed", origin: "claude-in-hearth" },
-			{ id: "session_t1", title: "Гілка", parent_session_id: "cse_c1", origin: "claude-in-hearth" },
-			{ id: "session_t2", title: "Чужа гілка", parent_session_id: "session_zz", origin: "claude-in-hearth" },
-			{ id: "session_s1", title: "Звичайна", origin: "claude_code_cli" },
-			{ id: "session_s2", title: "Архів", status: "archived" },
-		]);
-		expect(probe.projects).toMatchObject([{ id: "session_c1", name: "Recorder", threads: [{ id: "session_t1" }] }]);
-		expect(probe.orphans.map((s) => s.id)).toEqual(["session_t2"]);
-		expect(probe).toMatchObject({ total: 5, others: 1 });
-		expect(probe.fields).toContain("parent_session_id");
+const P = "session_01ProjectAbcd";
+const S = "session_01SessionAbcd";
+const tool = (n: number, name: string, input: unknown) => ({ sequence_num: String(n), payload: { type: "assistant", message: { content: [{ type: "tool_use", name: `mcp__hearthbot__${name}`, input }] } } });
+
+describe("проєкти: розбір", () => {
+	it("id координатора: повний, cse_, посилання чи сам хвіст; id проєкту не підходить", () => {
+		for (const pasted of [P, "cse_01ProjectAbcd", " 01ProjectAbcd\n", `https://claude.ai/code/${P}?x=1`]) expect(coordinatorId(pasted)).toBe(P);
+		for (const pasted of ["chan_01ProjectAbcd", "https://claude.ai/code/project/chan_01ProjectAbcd", "привіт", ""]) expect(coordinatorId(pasted)).toBeUndefined();
 	});
 
-	it("чат: post_message і звичайний текст розрізняються, порядок від старих до нових, інші інструменти відкинуто", () => {
-		const assistant = (n: number, ...content: unknown[]) => ({ sequence_num: String(n), payload: { type: "assistant", message: { content } } });
-		const chat = projectChat([
-			{ sequence_num: "9", payload: { type: "result" } },
-			assistant(8, { type: "tool_use", name: "mcp__hearthbot__post_message", input: { text: "чую" } }),
-			assistant(7, { type: "tool_use", name: "mcp__hearthbot__no_reply_needed", input: { reason: "x" } }),
-			assistant(6, { type: "text", text: "думаю" }),
-		]);
-		expect(chat).toEqual({ rev: 9, lines: [{ rev: 6, kind: "text", text: "думаю" }, { rev: 8, kind: "post", text: "чую" }] });
-		expect(projectChat([])).toEqual({ rev: 0, lines: [] });
+	it("назва — з назви сесії координатора", () => {
+		expect(projectName('Project coordinator ("Recorder")')).toBe("Recorder");
+		expect(projectName("Звичайна сесія")).toBeUndefined();
+		expect(projectName(undefined)).toBeUndefined();
 	});
 
-	it("маршрути: сторінка, список, надсилання лише JSON з текстом", async () => {
-		const send = vi.fn(async () => ({}));
-		const account = { projects: async () => groupProjects([]), projectChat: async () => ({ rev: 0, lines: [] }), send } as unknown as CloudAccountApi;
-		const call = (path: string, init?: RequestInit) => handleCloud(new Request(`https://agent.example/api/cloud/${path}`, init), env, log, account);
-		const post = (body: string, type = "application/json") => call("projects/session_c1/send", { method: "POST", body, headers: { "content-type": type } });
+	it("lastPost: найновіше видиме в чаті, без цитати запису; текст поза чатом і мовчазні інструменти не рахуються", () => {
+		const events = [
+			{ sequence_num: "9", payload: { type: "assistant", message: { content: [{ type: "text", text: "поза чатом" }] } } },
+			tool(8, "no_reply_needed", { reason: "x" }),
+			tool(7, "post_message", { text: "> що там\n> з PR?\n\nЗлито." }),
+			tool(5, "post_message", { text: "старе" }),
+		];
+		expect(lastPost(events)).toEqual({ rev: 7, text: "Злито." });
+		expect(lastPost([...events].reverse())).toEqual({ rev: 7, text: "Злито." });
+		expect(lastPost([tool(3, "start_thread", { project_ack: "Беруся", title: "x" })])?.text).toBe("Беруся");
+		expect(lastPost([tool(4, "request_decision", { question: "Зливати?", options: [{ label: "Так" }, { label: "Ні" }] })])?.text).toBe("Зливати? Так / Ні");
+		expect(lastPost([tool(2, "post_message", { text: "> лише цитата" })])?.text).toBe("> лише цитата");
+		expect(lastPost([])).toBeUndefined();
+	});
+});
 
-		expect((await call("projects")).headers.get("content-type")).toContain("text/html");
-		expect(await (await call("projects/list")).json()).toMatchObject({ total: 0, projects: [] });
-		expect((await call("projects/session_c1/chat")).status).toBe(200);
-		expect((await post('{"text":"привіт"}', "text/plain")).status).toBe(400);
-		expect((await post('{"text":" "}')).status).toBe(400);
-		expect(send).not.toHaveBeenCalled();
-		expect((await post('{"text":"привіт"}')).status).toBe(200);
-		expect(send).toHaveBeenCalledWith("session_c1", "привіт");
-		expect((await call("projects/session_c1/send")).status).toBe(404);
+describe("проєкти: сховище", () => {
+	async function account(titles: Record<string, string>, events: () => unknown[] = () => []) {
+		const map = new Map<string, unknown>([["tokens", { access: "a", refresh: "r", expiresAt: Date.now() + 3_600_000, scope: "s", obtainedAt: 0 }]]);
+		const storage: Storage = { get: async <T>(k: string) => map.get(k) as T | undefined, put: async (k, v) => void map.set(k, structuredClone(v)), delete: async (k) => map.delete(k) };
+		vi.stubGlobal("fetch", async (url: string) => {
+			const id = /sessions\/(\w+)/.exec(url)![1];
+			return url.includes("/events") ? Response.json({ data: events() }) : Response.json({ response_shape: { id, title: titles[id] } });
+		});
+		return { account: new ClaudeAccount(storage), map };
+	}
+
+	it("додає лише чат проєкту, без дублів; прибирає", async () => {
+		const { account: a } = await account({ [P]: 'Project coordinator ("Recorder")', [S]: "Звичайна" });
+		expect(await a.addProject("01ProjectAbcd")).toEqual({ id: P, name: "Recorder" });
+		await a.addProject(P);
+		expect(await a.addProject(S)).toBeUndefined();
+		expect(await a.addProject("chan_01ProjectAbcd")).toBeUndefined();
+		expect(await a.savedProjects()).toEqual([{ id: P, name: "Recorder" }]);
+		await a.removeProject(P);
+		expect(await a.savedProjects()).toEqual([]);
 	});
 
-	it("без Access сторінка й надсилання закриті", async () => {
-		const res = await handleCloud(new Request("https://agent.example/api/cloud/projects"), {} as unknown as Env, log, {} as CloudAccountApi);
-		expect(res.status).toBe(503);
+	it("projectPost пам'ятає останнє повідомлення, коли його вже нема серед останніх подій", async () => {
+		let events: unknown[] = [tool(5, "post_message", { text: "Готово" })];
+		const { account: a } = await account({}, () => events);
+		expect(await a.projectPost(P)).toEqual({ rev: 5, text: "Готово" });
+		events = [tool(200, "no_reply_needed", {})];
+		expect(await a.projectPost(P)).toEqual({ rev: 5, text: "Готово" });
+		events = [tool(201, "post_message", { text: "Нове" })];
+		expect(await a.projectPost(P)).toEqual({ rev: 201, text: "Нове" });
+	});
+});
+
+describe("проєкти: диктофон", () => {
+	const env = { DEVICE_SECRET: "dev" } as unknown as Env;
+	function setup(ask?: CloudAsk) {
+		const told: [string, string][] = [];
+		const archived: string[] = [];
+		const cloud = {
+			projects: async () => [{ id: P, name: "Recorder" }, { id: "session_01BrokenAbcd", name: "Збій" }],
+			info: async (id: string) => {
+				if (id === "session_01BrokenAbcd") throw new Error("503");
+				return { id, title: "x", status: "working" as const, asks: true, ...(ask && { ask }) };
+			},
+			projectPost: async () => ({ rev: 7, text: "Злито." }),
+			lastReply: async () => ({ rev: 3, text: "сесія" }),
+			tellProject: async (id: string, text: string) => void told.push([id, text]),
+			archive: async (id: string) => void archived.push(id),
+		} as unknown as CloudSessions;
+		const agent = new CloudDevice({ cloud, fetchImage: async () => undefined });
+		const llm = { transcribe: async () => "що там з PR" } as unknown as Llm;
+		const call = (path: string, init: RequestInit = {}) => handleDevice(new Request(`https://a.example/device/${path}`, { ...init, headers: { "x-secret": "dev" } }), env, { agent, llm });
+		return { call, told, archived };
+	}
+	const id = toDeviceId(P);
+
+	it("список проєктів: збій одного не ховає решту, ask лише для справжнього запиту дозволу", async () => {
+		expect(await (await setup().call("projects")).text()).toBe(`2\n${id}\tworking\tRecorder\n${toDeviceId("session_01BrokenAbcd")}\tstopped\tЗбій`);
+		const asking = setup({ requestId: "r1", text: "Bash? ls", allowable: true });
+		expect(await (await asking.call("projects")).text()).toContain("\tRecorder\task");
+	});
+
+	it("відкритий проєкт показує чат, звичайна сесія — свою відповідь", async () => {
+		const { call } = setup();
+		expect(await (await call(`sessions/${id}`)).text()).toBe("7\tworking\nЗлито.");
+		expect(await (await call(`sessions/${toDeviceId(S)}`)).text()).toBe("3\tworking\nсесія");
+	});
+
+	it("запис іде в чат проєкту навіть зі старим rev; видалити проєкт не можна", async () => {
+		const { call, told, archived } = setup();
+		const form = new FormData();
+		form.set("audio", new File(["x"], "a.ogg", { type: "audio/ogg" }));
+		expect((await call(`sessions/${id}/reply?based_on=1`, { method: "POST", body: form })).status).toBe(200);
+		expect(told).toEqual([[P, "що там з PR"]]);
+		expect(voiceMessage("що там з PR").startsWith("що там з PR\n\n")).toBe(true);
+		expect((await call(`sessions/${id}`, { method: "DELETE" })).status).toBe(403);
+		expect(archived).toEqual([]);
+	});
+});
+
+describe("проєкти: сторінка", () => {
+	it("додає лише JSON, відхиляє чужий id, прибирає", async () => {
+		const removeProject = vi.fn(async () => {});
+		const addProject = vi.fn(async (pasted: string) => (pasted === P ? { id: P, name: "Recorder" } : undefined));
+		const account = { savedProjects: async () => [{ id: P, name: "Recorder" }], addProject, removeProject } as unknown as CloudAccountApi;
+		const log: CloudLogStore = { add: async () => {}, list: async () => [] };
+		const call = (path: string, init?: RequestInit, env = { LOCAL_DEV: "1" }) => handleCloud(new Request(`https://a.example/api/cloud/projects${path}`, init), env as unknown as Env, log, account);
+		const post = (id: string, type = "application/json") => call("", { method: "POST", body: JSON.stringify({ id }), headers: { "content-type": type } });
+
+		expect((await call("")).headers.get("content-type")).toContain("text/html");
+		expect(await (await call("/list")).json()).toEqual({ projects: [{ id: P, name: "Recorder" }] });
+		expect((await post(P, "text/plain")).status).toBe(400);
+		expect(addProject).not.toHaveBeenCalled();
+		expect((await post("чуже")).status).toBe(400);
+		expect((await post(P)).status).toBe(200);
+		expect((await call(`/${P}`, { method: "DELETE" })).status).toBe(200);
+		expect(removeProject).toHaveBeenCalledWith(P);
+		expect((await call("", undefined, {} as { LOCAL_DEV: string })).status).toBe(503);
 	});
 });

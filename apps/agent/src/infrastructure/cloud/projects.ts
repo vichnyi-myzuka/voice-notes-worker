@@ -1,61 +1,50 @@
-// СПАЙК (docs/cloud-sessions.md, «Спайк: проєкти»): проєкти claude.ai крізь той самий API сесій. Чат проєкту веде окрема сесія
-// координатора з назвою `Project coordinator ("<назва>")`, гілки проєкту — сесії з parent_session_id координатора. Це видно з даних
-// сесій, а не з документації: чи віддає ці сесії й поля наш вхід, і перевіряє спайк.
-
-type Raw = Record<string, unknown>;
-export type ProjectSession = { id: string; title: string; status?: string; origin?: string };
-export type Project = ProjectSession & { name: string; threads: ProjectSession[] };
-// fields — назви полів сесії у відповіді API (без значень): за ними видно, чим ще можна розрізняти сесії
-export type ProjectsProbe = { total: number; fields: string[]; projects: Project[]; orphans: ProjectSession[]; others: number };
+// Проєкти claude.ai для диктофона (docs/cloud-sessions.md, «Проєкти»). Чат проєкту веде сесія координатора з назвою
+// `Project coordinator ("<назва>")`. У списку сесій API її немає, тож власник один раз додає її id на сторінці /api/cloud/projects.
 
 const COORDINATOR = /^Project coordinator \("(.+)"\)$/;
-const PROJECT_ORIGIN = "claude-in-hearth";
-const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
-// `cse_…` і `session_…` — той самий id з різними префіксами
-const bare = (id: string) => id.replace(/^(session_|cse_)/, "");
+export const projectName = (title: string | undefined) => (title && COORDINATOR.exec(title)?.[1]) || undefined;
 
-// Групує сесії за проєктами. orphans — гілки, чийого координатора у списку немає; others — кількість сесій поза проєктами.
-export function groupProjects(sessions: Raw[]): ProjectsProbe {
-	const fields = [...new Set(sessions.flatMap((s) => Object.keys(s)))].sort();
-	const projects = new Map<string, Project>();
-	const rest: { session: ProjectSession; parent?: string }[] = [];
-	for (const s of sessions) {
-		const id = str(s.id);
-		if (!id || s.status === "archived" || s.session_status === "SESSION_STATUS_ARCHIVED") continue;
-		const session: ProjectSession = { id, title: str(s.title) ?? id, status: str(s.status_bucket) ?? str(s.status), origin: str(s.origin) };
-		const name = COORDINATOR.exec(session.title)?.[1];
-		if (name) projects.set(bare(id), { ...session, name, threads: [] });
-		else rest.push({ session, parent: str(s.parent_session_id) });
-	}
-	const orphans: ProjectSession[] = [];
-	let others = 0;
-	for (const { session, parent } of rest) {
-		const project = parent ? projects.get(bare(parent)) : undefined;
-		if (project) project.threads.push(session);
-		else if (session.origin === PROJECT_ORIGIN) orphans.push(session);
-		else others++;
-	}
-	return { total: sessions.length, fields, projects: [...projects.values()], orphans, others };
+// id сесії координатора з того, що вставив власник: `session_…`, `cse_…`, посилання на сесію чи сам хвіст `01…`
+// (застосунок Claude ховає повний id за посиланням). id проєкту (`chan_…`) не підходить: сесію за ним не знайти.
+export function coordinatorId(pasted: string): string | undefined {
+	if (/chan_/.test(pasted)) return undefined;
+	const tail = /(?:^|session_|cse_|\s)(01[A-Za-z0-9]{10,38})(?![A-Za-z0-9])/.exec(pasted.trim())?.[1];
+	return tail && `session_${tail}`;
 }
 
-type Block = { type?: string; text?: string; name?: string; input?: { text?: unknown } };
-type RawChatEvent = { sequence_num?: string | number; payload?: { type?: string; message?: { content?: unknown } } };
-// post — повідомлення в чат проєкту (координатор пише туди лише інструментом post_message); text — звичайний текст сесії, у чаті його не видно
-export type ChatLine = { rev: number; kind: "post" | "text"; text: string };
+type Block = { type?: string; name?: string; input?: Record<string, unknown> };
+export type ProjectEvent = { sequence_num?: string | number; payload?: { type?: string; message?: { content?: unknown } } };
+export type ProjectPost = { rev: number; text: string };
 
-export function chatLines(events: RawChatEvent[]): ChatLine[] {
-	return events
-		.flatMap((e): ChatLine[] => {
-			const content = e.payload?.type === "assistant" ? e.payload.message?.content : undefined;
-			const rev = Number(e.sequence_num) || 0;
-			return (Array.isArray(content) ? (content as Block[]) : []).flatMap((b): ChatLine[] => {
-				if (b.type === "tool_use" && b.name?.endsWith("__post_message") && typeof b.input?.text === "string") return [{ rev, kind: "post", text: b.input.text }];
-				return b.type === "text" && b.text?.trim() ? [{ rev, kind: "text", text: b.text.trim() }] : [];
-			});
-		})
-		.sort((a, b) => a.rev - b.rev);
+// Що з виклику інструмента видно в чаті проєкту. Звичайний текст сесії координатора в чат не потрапляє.
+function posted(b: Block): string | undefined {
+	const field = (k: string) => (typeof b.input?.[k] === "string" ? (b.input[k] as string).trim() : "");
+	if (b.type !== "tool_use") return undefined;
+	if (b.name?.endsWith("__post_message")) return field("text") || undefined;
+	if (b.name?.endsWith("__start_thread")) return field("project_ack") || undefined;
+	if (b.name?.endsWith("__request_decision")) {
+		const options = Array.isArray(b.input?.options) ? (b.input.options as { label?: unknown }[]).map((o) => o?.label).filter((l) => typeof l === "string") : [];
+		return field("question") ? [field("question"), options.join(" / ")].filter(Boolean).join(" ") : undefined;
+	}
+	return undefined;
 }
 
-// rev — номер найновішої події будь-якого типу: усе, що більше за нього, з'явилося після надсилання
-export type ProjectChat = { rev: number; lines: ChatLine[] };
-export const projectChat = (events: RawChatEvent[]): ProjectChat => ({ rev: Math.max(0, ...events.map((e) => Number(e.sequence_num) || 0)), lines: chatLines(events) });
+// Відповідь починається з цитати запису (про це просить voiceMessage): на малому екрані вона зайва
+const withoutQuote = (text: string) => text.replace(/^(?:\s*>[^\n]*(?:\n|$))+/, "").trim() || text;
+
+// Найновіше повідомлення Claude в чаті проєкту; rev — номер його події
+export function lastPost(events: ProjectEvent[]): ProjectPost | undefined {
+	let last: ProjectPost | undefined;
+	for (const e of events) {
+		const content = e.payload?.type === "assistant" ? e.payload.message?.content : undefined;
+		const rev = Number(e.sequence_num) || 0;
+		if (!Array.isArray(content) || (last && rev <= last.rev)) continue;
+		const text = (content as Block[]).map(posted).filter(Boolean).at(-1);
+		if (text) last = { rev, text: withoutQuote(text) };
+	}
+	return last;
+}
+
+// Запис з диктофона для координатора. Повідомлення приходить йому повз чат (самого тексту там не видно), тому просимо цитату.
+export const voiceMessage = (text: string) =>
+	`${text}\n\n(Це голосове повідомлення власника з диктофона, розпізнане автоматично. У чаті проєкту його не видно: почни відповідь у чаті з нього самого, цитатою через «>», а далі відповідай коротко, бо диктофон має малий екран.)`;

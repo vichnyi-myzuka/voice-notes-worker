@@ -30,6 +30,9 @@ function fakeCloud(sessions: { id: string; title: string; status?: "working" | "
 			const s = sessions.find((x) => x.id === id);
 			return s && { id: s.id, title: s.title, status: s.status ?? "idle", ask: s.ask };
 		},
+		projects: async () => [],
+		projectPost: async () => undefined,
+		tellProject: async () => {},
 		lastReply: async (id) => sessions.find((x) => x.id === id)?.reply,
 		send: async (id, text) => void sent.push([id, text]),
 		answer: async (id, requestId, allow) => (answered.push([id, requestId, allow]), "ok"),
