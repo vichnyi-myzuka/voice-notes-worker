@@ -40,6 +40,7 @@ async function record(log: CloudLogStore, event: CloudEvent): Promise<void> {
 //   POST /api/cloud/sessions  JSON {text, repo, branch?, model?, environmentId?, env?, mcpServers?} (або ті самі поля в query)
 //                                    → нова сесія; у текст дописується cloud-ref, як у fire, тож хук Stop зіставляється з нею
 //   POST /api/cloud/sessions/<id>/send?text=                  → дописати
+//   POST /api/cloud/sessions/<id>/answer JSON {request_id, allow} → відповідь на запит дозволу; 409, якщо запит уже не той
 //   GET  /api/cloud/sessions/<id>                             → стан і стиснута історія
 async function handleAccount(req: Request, url: URL, account: CloudAccountApi, log: CloudLogStore): Promise<Response | null> {
 	const path = url.pathname.slice(CLOUD_API_PATH.length);
@@ -65,6 +66,14 @@ async function handleAccount(req: Request, url: URL, account: CloudAccountApi, l
 		const out = { ref, id: created.id, url: (created.raw as { session_url?: string } | undefined)?.session_url, ms: Date.now() - started };
 		await record(log, { type: "fire", at: Date.now(), ref, data: { source: "api", ...out } });
 		return json({ ...out, raw: created.raw });
+	}
+	const ask = /^sessions\/([\w-]+)\/answer$/.exec(path);
+	if (ask && req.method === "POST") {
+		// Лише application/json: такий запит чужа сторінка не надішле з cookie Access без preflight
+		const body = req.headers.get("content-type")?.includes("application/json") ? await req.json<{ request_id?: unknown; allow?: unknown }>().catch(() => null) : null;
+		if (typeof body?.request_id !== "string" || typeof body.allow !== "boolean") return json({ error: "request_id and allow are required" }, 400);
+		const result = await account.answer(ask[1], body.request_id, body.allow);
+		return json({ result }, result === "ok" ? 200 : 409);
 	}
 	const m = /^sessions\/([\w-]+)(\/send)?$/.exec(path);
 	if (m?.[2] && req.method === "POST") {
