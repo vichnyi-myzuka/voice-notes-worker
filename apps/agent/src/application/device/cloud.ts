@@ -45,18 +45,39 @@ export class CloudDevice implements DevicePort {
 		return sessions.map((s) => ({ id: toDeviceId(s.id), status: s.status, title: s.title, ...(s.asks && { asks: true }) }));
 	}
 
+	// Проєкти в порядку додавання. Координатор часто «чекає на людину» й без запиту дозволу, тому asks лише за справжнім запитом. Той, чию сесію Claude не віддав, лишається в списку: його можна відкрити ще раз
+	async deviceProjects(): Promise<DeviceSession[]> {
+		const projects = await this.deps.cloud.projects();
+		return Promise.all(
+			projects.map(async ({ id, name }) => {
+				const info = await this.deps.cloud.info(id).catch(() => undefined);
+				return { id: toDeviceId(id), status: info?.status ?? "stopped", title: name, ...(info?.ask && { asks: true }) };
+			}),
+		);
+	}
+
+	private async isProject(id: string): Promise<boolean> {
+		return (await this.deps.cloud.projects()).some((p) => p.id === id);
+	}
+
 	async deviceReply(deviceId: string): Promise<DeviceReply | undefined> {
 		const id = fromDeviceId(deviceId);
 		if (!id) return undefined;
-		const [info, last] = await Promise.all([this.deps.cloud.info(id), this.deps.cloud.lastReply(id).catch(() => undefined)]);
+		const project = await this.isProject(id);
+		const [info, last] = await Promise.all([this.deps.cloud.info(id), this.lastText(id, project)]);
 		if (!info) return undefined;
-		if (info.ask) return { rev: askRev(info.ask.requestId), status: info.status, text: info.ask.text, media: false, ask: askKind(info.ask) };
-		return { rev: last?.rev ?? 0, status: info.status, text: last?.text ?? "", media: !!(last && imageUrl(last.text)) };
+		const mark = project && { project: true as const };
+		if (info.ask) return { rev: askRev(info.ask.requestId), status: info.status, text: info.ask.text, media: false, ask: askKind(info.ask), ...mark };
+		return { rev: last?.rev ?? 0, status: info.status, text: last?.text ?? "", media: !!(last && imageUrl(last.text)), ...mark };
+	}
+
+	private lastText(id: string, project: boolean): Promise<{ rev: number; text: string } | undefined> {
+		return (project ? this.deps.cloud.projectPost(id) : this.deps.cloud.lastReply(id)).catch(() => undefined);
 	}
 
 	async deviceMedia(deviceId: string): Promise<Uint8Array | undefined> {
 		const id = fromDeviceId(deviceId);
-		const last = id ? await this.deps.cloud.lastReply(id).catch(() => undefined) : undefined;
+		const last = id ? await this.lastText(id, await this.isProject(id)) : undefined;
 		const url = last && imageUrl(last.text);
 		if (!url) return undefined;
 		try {
@@ -68,11 +89,13 @@ export class CloudDevice implements DevicePort {
 		}
 	}
 
-	// Уточнення голосом іде в сесію, лише якщо агент не написав нового з того, що бачив диктофон (rev = basedOn).
+	// Уточнення голосом іде в сесію, лише якщо агент не написав нового з того, що бачив диктофон (rev = basedOn). У чаті проєкту йде
+	// кілька справ одразу, тож нове повідомлення там не робить запис застарілим.
 	async deviceResume(deviceId: string, text: string, basedOn: number): Promise<ReplyOutcome> {
 		const id = fromDeviceId(deviceId);
 		const reply = id && (await this.deviceReply(deviceId));
 		if (!id || !reply) return "unknown";
+		if (reply.project) return await this.deps.cloud.tellProject(id, text), "ok";
 		if (reply.rev !== basedOn) return "stale";
 		await this.deps.cloud.send(id, text);
 		return "ok";

@@ -44,7 +44,7 @@ async function record(log: CloudLogStore, event: CloudEvent): Promise<void> {
 //   POST /api/cloud/sessions/<id>/send?text=                  → дописати
 //   POST /api/cloud/sessions/<id>/answer JSON {request_id, allow} → відповідь на запит дозволу; 409, якщо запит уже не той
 //   GET  /api/cloud/sessions/<id>                             → стан і стиснута історія
-//   /api/cloud/projects…                                      → проба проєктів (./projects)
+//   /api/cloud/projects…                                      → проєкти для диктофона (./projects)
 async function handleAccount(req: Request, url: URL, account: CloudAccountApi, log: CloudLogStore): Promise<Response | null> {
 	const path = url.pathname.slice(CLOUD_API_PATH.length);
 	const q = (k: string) => url.searchParams.get(k)?.trim() || undefined;
