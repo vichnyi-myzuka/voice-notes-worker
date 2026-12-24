@@ -43,6 +43,7 @@ export interface CloudAccountApi {
 	events(sessionId: string): Promise<{ events: SessionEvent[]; hasMore?: boolean }>;
 	savedProjects(): Promise<SavedProject[]>;
 	addProject(pasted: string): Promise<SavedProject | undefined>;
+	followProject(reported: string): Promise<SavedProject | undefined>;
 	removeProject(id: string): Promise<void>;
 }
 
@@ -126,6 +127,9 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	}
 	addProject(pasted: string) {
 		return this.#account.addProject(pasted);
+	}
+	followProject(reported: string) {
+		return this.#account.followProject(reported);
 	}
 	removeProject(id: string) {
 		return this.#account.removeProject(id);
@@ -273,6 +277,7 @@ export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & 
 		events: (id) => stub.events(id),
 		savedProjects: () => stub.savedProjects(),
 		addProject: (pasted) => stub.addProject(pasted),
+		followProject: (reported) => stub.followProject(reported),
 		removeProject: (id) => stub.removeProject(id),
 		silpoLoginUrl: (origin) => stub.silpoLoginUrl(origin),
 		silpoCallback: (code, state) => stub.silpoCallback(code, state),

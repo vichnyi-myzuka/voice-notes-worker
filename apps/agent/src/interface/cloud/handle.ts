@@ -9,7 +9,7 @@ import { handleProjects } from "./projects";
 //
 //   GET  /api/cloud/fire?text=…   (Access) → запускає сесію: {ref, session_id, url, ms}
 //   GET  /api/cloud/events        (Access) → останні події: запуски і хуки (хук зіставлено з запуском за ref)
-//   POST /device/cloud/hook       (x-secret: CLOUD_HOOK_SECRET, x-cloud-ref) → приймає тіло хука; /device/* стоїть повз Access (ADR 0003)
+//   POST /device/cloud/hook       (x-secret: CLOUD_HOOK_SECRET, x-cloud-ref, x-session-id) → приймає тіло хука; /device/* стоїть повз Access (ADR 0003)
 //
 // Зіставлення: `session_id` у тілі хука — внутрішній UUID сесії, не `cse_…` з відповіді `fire`, тому воркер дописує в текст запуску
 // `cloud-ref:<ref>`, а хук знаходить цей рядок у транскрипті сесії і передає заголовком `x-cloud-ref`.
@@ -19,6 +19,7 @@ export const CLOUD_HOOK_PATH = "/device/cloud/hook";
 const MAX_BODY = 100_000;
 const MAX_KEEP = 4000;
 const REF_RE = /^[a-z0-9]{6,32}$/;
+const SESSION_RE = /^(cse|session)_\w{8,60}$/;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
@@ -156,6 +157,12 @@ export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: 
 				raw: Object.keys(body).length ? undefined : raw.slice(0, MAX_KEEP),
 			},
 		});
+		// Чат проєкту міг перезапуститися з новою сесією: тоді диктофон має писати в неї. Збій тут хука не стосується.
+		const session = req.headers.get("x-session-id")?.trim() ?? "";
+		if (account && SESSION_RE.test(session)) {
+			const moved = await account.followProject(session).catch((err: unknown) => void console.error(`project follow ${session}:`, err));
+			if (moved) console.log(`project ${moved.name}: chat moved to ${moved.id}`);
+		}
 		return json({ ok: true, matched: Boolean(fire) });
 	}
 

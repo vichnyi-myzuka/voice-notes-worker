@@ -281,6 +281,33 @@ export class ClaudeAccount {
 		return { id, name };
 	}
 
+	// Чат проєкту інколи перезапускається з новою сесією, а стару архівовано: писати в неї вже не можна. Нова сесія повідомляє про себе
+	// хуком Stop; якщо вона координатор проєкту з тією самою назвою, а збережену сесію архівовано, займає її місце. Гілки лишаються.
+	// Останнє повідомлення не переносимо: rev — номер події, у новій сесії він починається спочатку.
+	async followProject(reported: string): Promise<SavedProject | undefined> {
+		const id = coordinatorId(reported);
+		const before = await this.savedProjects();
+		if (!id || !before.length || before.some((p) => p.id === id)) return undefined;
+		const { title, status } = await this.#state(id);
+		const name = projectName(title);
+		if (!name || status === "archived") return undefined;
+		const same = before.filter((p) => p.name === name);
+		const archived = await Promise.all(same.map(async (p) => (await this.#state(p.id)).status === "archived"));
+		const gone = same.filter((_, i) => archived[i]);
+		if (gone.length !== 1) return undefined; // стара ще жива чи незрозуміло, яку з однойменних замінити
+		const old = gone[0].id;
+		const saved = await this.savedProjects();
+		// Поки питали Claude, список міг змінити власник чи паралельний хук
+		if (!saved.some((p) => p.id === old) || saved.some((p) => p.id === id)) return undefined;
+		const notes = await this.storage.get<ThreadNotes>(`notes:${old}`);
+		await this.storage.put(`threads:${id}`, await this.#threadIds(old));
+		if (notes) await this.storage.put(`notes:${id}`, notes);
+		await this.storage.put("projects", saved.map((p) => (p.id === old ? { id, name } : p)));
+		for (const key of ["post", "threads", "notes"]) await this.storage.delete(`${key}:${old}`);
+		this.#threads.delete(old);
+		return { id, name };
+	}
+
 	async removeProject(id: string): Promise<void> {
 		await this.storage.put("projects", (await this.savedProjects()).filter((p) => p.id !== id));
 		await this.storage.delete(`post:${id}`);

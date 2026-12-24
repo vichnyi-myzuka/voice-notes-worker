@@ -47,12 +47,12 @@ describe("проєкти: розбір", () => {
 });
 
 describe("проєкти: сховище", () => {
-	async function account(titles: Record<string, string>, events: () => unknown[] = () => []) {
+	async function account(titles: Record<string, string>, events: () => unknown[] = () => [], archived = new Set<string>()) {
 		const map = new Map<string, unknown>([["tokens", { access: "a", refresh: "r", expiresAt: Date.now() + 3_600_000, scope: "s", obtainedAt: 0 }]]);
 		const storage: Storage = { get: async <T>(k: string) => map.get(k) as T | undefined, put: async (k, v) => void map.set(k, structuredClone(v)), delete: async (k) => map.delete(k) };
 		vi.stubGlobal("fetch", async (url: string) => {
 			const id = /sessions\/(\w+)/.exec(url)![1];
-			return url.includes("/events") ? Response.json({ data: events() }) : Response.json({ response_shape: { id, title: titles[id] } });
+			return url.includes("/events") ? Response.json({ data: events() }) : Response.json({ response_shape: { id, title: titles[id], status: archived.has(id) ? "archived" : "idle" } });
 		});
 		return { account: new ClaudeAccount(storage), map };
 	}
@@ -66,6 +66,48 @@ describe("проєкти: сховище", () => {
 		expect(await a.savedProjects()).toEqual([{ id: P, name: "Recorder" }]);
 		await a.removeProject(P);
 		expect(await a.savedProjects()).toEqual([]);
+	});
+
+	describe("нова сесія чату (followProject)", () => {
+		const N = "session_01NewChatAbcd";
+		const title = 'Project coordinator ("Recorder")';
+		const O = "session_01OtherAbcde";
+
+		it("займає місце архівованої: порядок і гілки лишаються, старе повідомлення ні", async () => {
+			const archived = new Set<string>();
+			const { account: a, map } = await account({ [P]: title, [N]: title, [O]: 'Project coordinator ("Інший")' }, undefined, archived);
+			await a.addProject(P);
+			await a.addProject(O);
+			map.set(`threads:${P}`, [S]);
+			map.set(`notes:${P}`, { cmsg_1: { id: S, mark: { at: 1, resolved: true } } });
+			map.set(`post:${P}`, { rev: 900, text: "старе" });
+			archived.add(P);
+			expect(await a.followProject("cse_01NewChatAbcd")).toEqual({ id: N, name: "Recorder" });
+			expect(await a.savedProjects()).toEqual([{ id: N, name: "Recorder" }, { id: O, name: "Інший" }]);
+			expect(map.get(`threads:${N}`)).toEqual([S]);
+			expect(map.get(`notes:${N}`)).toEqual({ cmsg_1: { id: S, mark: { at: 1, resolved: true } } });
+			expect([...map.keys()].filter((k) => k.includes(P))).toEqual([]);
+			expect(await a.projectPost(N)).toBeUndefined();
+			expect(await a.followProject(N)).toBeUndefined();
+		});
+
+		it("нічого не міняє: стара жива, інша назва, звичайна сесія, сама архівована, дві однойменні", async () => {
+			const archived = new Set<string>();
+			const titles = { [P]: title, [N]: title, [O]: title, [S]: "Звичайна", session_01RenamedAbc: 'Project coordinator ("Нова назва")' };
+			const { account: a } = await account(titles, undefined, archived);
+			expect(await a.followProject(N)).toBeUndefined(); // проєктів не додано
+			await a.addProject(P);
+			expect(await a.followProject(N)).toBeUndefined();
+			archived.add(P);
+			for (const id of [S, "session_01RenamedAbc", "сміття"]) expect(await a.followProject(id)).toBeUndefined();
+			archived.add(N);
+			expect(await a.followProject(N)).toBeUndefined();
+			archived.delete(N);
+			await a.addProject(O);
+			archived.add(O);
+			expect(await a.followProject(N)).toBeUndefined();
+			expect((await a.savedProjects()).map((p) => p.id)).toEqual([P, O]);
+		});
 	});
 
 	it("projectPost пам'ятає останнє повідомлення, коли його вже нема серед останніх подій", async () => {

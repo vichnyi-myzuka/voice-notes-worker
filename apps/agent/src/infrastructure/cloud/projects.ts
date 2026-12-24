@@ -1,5 +1,6 @@
 // Проєкти claude.ai для диктофона (docs/cloud-sessions.md, «Проєкти»). Чат проєкту веде сесія координатора з назвою
-// `Project coordinator ("<назва>")`. У списку сесій API її немає, тож власник один раз додає її id на сторінці /api/cloud/projects.
+// `Project coordinator ("<назва>")`. У списку сесій API її немає, тож власник один раз додає її id на сторінці /api/cloud/projects;
+// коли чат перезапускається з новою сесією, її id приносить хук Stop (ClaudeAccount.followProject).
 
 const COORDINATOR = /^Project coordinator \("(.+)"\)$/;
 export const projectName = (title: string | undefined) => (title && COORDINATOR.exec(title)?.[1]) || undefined;
