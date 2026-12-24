@@ -198,15 +198,20 @@ export class ClaudeAccount {
 		return "ok";
 	}
 
-	// Відповідь словами на питання агента (AskUserQuestion): на одне питання — як власний варіант («Other»), на кілька одразу — загальною
-	// реплікою (поле response), бо з одного запису не видно, де чия відповідь.
-	async answerQuestion(sessionId: string, requestId: string, text: string): Promise<"ok" | "stale" | "unsupported"> {
-		const pending = (await this.session(sessionId)).requiresAction.map((a) => a as PendingAction).find((a) => a.request_id === requestId);
-		if (!pending) return "stale";
-		const questions = questionsOf(pending);
-		if (!questions) return "unsupported";
-		const answer = questions.length === 1 ? { answers: { [questions[0].question]: text } } : { answers: {}, response: text };
-		await this.#respond(sessionId, requestId, { behavior: "allow", updatedInput: { ...(pending.input as object), ...answer } });
+	// Відповідь на питання агента (AskUserQuestion), яке зараз на черзі: номер варіанта чи слова (власний варіант, «Other»). Агент чекає
+	// відповіді на всі питання разом, тож попередні тримаємо в сховищі й шлемо з останньою. Вони лишаються там і далі: поки Claude не прибрав
+	// запит зі стану, диктофон не має показати його знову.
+	async answerQuestion(sessionId: string, requestId: string, step: number, reply: string | number): Promise<"ok" | "stale" | "unsupported"> {
+		const { requiresAction, answers = {} } = await this.session(sessionId);
+		const pending = requiresAction[0] as PendingAction | undefined;
+		const questions = pending && questionsOf(pending);
+		if (pending?.request_id !== requestId || !questions || nextQuestion(questions, answers) !== step) return "stale";
+		const { question, options } = questions[step];
+		const answer = typeof reply === "number" ? options?.[reply]?.label : reply;
+		if (!answer) return "unsupported";
+		const all = { ...answers, [question]: answer };
+		if (nextQuestion(questions, all) === undefined) await this.#respond(sessionId, requestId, { behavior: "allow", updatedInput: { ...(pending.input as object), answers: all } });
+		await this.storage.put(`answers:${sessionId}`, { requestId, answers: all } satisfies Answered);
 		return "ok";
 	}
 
@@ -224,9 +229,13 @@ export class ClaudeAccount {
 		const t = await this.tokens();
 		const raw = await this.#json<{ response_shape?: Record<string, unknown> }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}`, t, { platform: "claude_code_sdk" });
 		const state = sessionState(raw.response_shape ?? {});
-		if (state.bucket !== "blocked" || pendingAsk(state)) return state;
-		const events = await this.#json<{ data?: RequestEvent[] }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events?limit=100&sort_order=desc`, t, { platform: "claude_code_sdk" });
-		return { ...state, requiresAction: openRequests(events.data ?? []) };
+		if (state.bucket === "blocked" && !(state.requiresAction[0] as PendingAction | undefined)?.request_id) {
+			const events = await this.#json<{ data?: RequestEvent[] }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events?limit=100&sort_order=desc`, t, { platform: "claude_code_sdk" });
+			state.requiresAction = openRequests(events.data ?? []);
+		}
+		const pending = state.requiresAction[0] as PendingAction | undefined;
+		const answered = pending && questionsOf(pending) && (await this.storage.get<Answered>(`answers:${sessionId}`));
+		return answered && answered.requestId === pending.request_id ? { ...state, answers: answered.answers } : state;
 	}
 
 	// Сесії акаунта, найновіші першими (як `claude` CLI: /v1/code/sessions). Архівовані відкидаються.
@@ -338,16 +347,19 @@ function questionsOf(a: PendingAction): Question[] | undefined {
 	return Array.isArray(list) && list.length > 0 && list.every((q) => typeof q?.question === "string") ? list : undefined;
 }
 
+// Відповіді на перші питання запиту, поки не зібрано всі
+type Answered = { requestId: string; answers: Record<string, string> };
+// Номер першого питання без відповіді
+function nextQuestion(questions: Question[], answers: Record<string, string>): number | undefined {
+	const i = questions.findIndex((q) => !(q.question in answers));
+	return i < 0 ? undefined : i;
+}
+
 // Питання з варіантами одним текстом для диктофона; пояснення варіантів відпадають, якщо разом із ними текст не вміщається
 export const QUESTION_MAX = 1400;
-function questionText(questions: Question[]): string {
+function questionText({ question, options = [] }: Question, step: number, total: number): string {
 	const render = (details: boolean) =>
-		questions
-			.map((q, i) => {
-				const options = (q.options ?? []).map((o, n) => `${n + 1}) ${o.label ?? ""}${details && o.description ? `: ${o.description}` : ""}`);
-				return [questions.length > 1 ? `[${i + 1}/${questions.length}]` : "", q.question, options.join("; ")].filter(Boolean).join(" ");
-			})
-			.join(" ");
+		[total > 1 ? `[${step + 1}/${total}]` : "", question, options.map((o, n) => `${n + 1}) ${o.label ?? ""}${details && o.description ? `: ${o.description}` : ""}`).join("; ")].filter(Boolean).join(" ");
 	const full = render(true);
 	return full.length <= QUESTION_MAX ? full : render(false);
 }
@@ -376,7 +388,11 @@ export function pendingAsk(s: SessionState): CloudAsk | undefined {
 	const a = s.requiresAction[0] as PendingAction | undefined;
 	if (!a?.request_id) return undefined;
 	const questions = questionsOf(a);
-	if (questions) return { requestId: a.request_id, text: questionText(questions), allowable: false, question: true };
+	if (questions) {
+		const step = nextQuestion(questions, s.answers ?? {});
+		if (step === undefined) return undefined;
+		return { requestId: a.request_id, text: questionText(questions[step], step, questions.length), allowable: false, question: { step, options: (questions[step].options ?? []).map((o) => o.label ?? "") } };
+	}
 	const { description: _, ...input } = (a.input ?? {}) as Record<string, unknown>;
 	const args = Object.entries(input).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
 	return { requestId: a.request_id, text: [`${a.display_tool_name || a.tool_name || "?"}?`, ...args].join(" "), allowable: allowable(a) };
@@ -393,8 +409,9 @@ export class ApiError extends Error {
 
 type RawEvent = { type?: string; subtype?: string; message?: { content?: unknown }; result?: unknown; status?: unknown; is_error?: unknown };
 export type SessionEvent = { type: string; text?: string; status?: string; error?: boolean };
-// bucket: working / completed…; worker: idle…; line — однорядковий підсумок від Anthropic; requiresAction — сесія чогось чекає від людини
-export type SessionState = { id?: string; title?: string; status?: string; bucket?: string; worker?: string; line?: string; connection?: string; lastEventAt?: string; url?: string; requiresAction: unknown[] };
+// bucket: working / completed…; worker: idle…; line — однорядковий підсумок від Anthropic; requiresAction — сесія чогось чекає від людини;
+// answers — уже дані відповіді на питання першого запиту
+export type SessionState = { id?: string; title?: string; status?: string; bucket?: string; worker?: string; line?: string; connection?: string; lastEventAt?: string; url?: string; requiresAction: unknown[]; answers?: Record<string, string> };
 
 // Текст відповіді в події: лише текстові блоки репліки assistant (виклики інструментів — не відповідь) або текст result.
 export function replyText(e: RawEvent): string | undefined {

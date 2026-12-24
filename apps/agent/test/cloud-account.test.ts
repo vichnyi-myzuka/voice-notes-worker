@@ -164,21 +164,35 @@ describe("сесії через HTTP API", () => {
 			const { account } = await loggedIn();
 			const one = [q("Який репозиторій?", "air", "recorder")];
 			const calls = api([request("r1", one), old]);
-			expect(pendingAsk(await account.session("session_1"))).toEqual({ requestId: "r1", text: "Який репозиторій? 1) air: про air; 2) recorder: про recorder", allowable: false, question: true });
-			expect(await account.answerQuestion("session_1", "old", "другий")).toBe("stale");
+			expect(pendingAsk(await account.session("session_1"))).toEqual({ requestId: "r1", text: "Який репозиторій? 1) air: про air; 2) recorder: про recorder", allowable: false, question: { step: 0, options: ["air", "recorder"] } });
+			expect(await account.answerQuestion("session_1", "old", 0, "другий")).toBe("stale");
 			expect(sent(calls)).toEqual([]);
-			expect(await account.answerQuestion("session_1", "r1", "другий")).toBe("ok");
+			expect(await account.answerQuestion("session_1", "r1", 0, "другий")).toBe("ok");
 			expect(sent(calls)).toEqual([{ subtype: "success", request_id: "r1", response: { behavior: "allow", updatedInput: { questions: one, answers: { "Який репозиторій?": "другий" } } } }]);
 		});
 
-		it("кілька питань: нумеруються, запис іде загальною реплікою; задовгі пояснення відпадають", async () => {
+		it("кілька питань ідуть по черзі, агент отримує всі відповіді разом; потім запит не з'являється знову", async () => {
 			const { account } = await loggedIn();
 			const two = [q("А?", "так", "ні"), q("Б?", "x", "y")];
 			const calls = api([request("r1", two)]);
-			expect(pendingAsk(await account.session("session_1"))?.text).toBe("[1/2] А? 1) так: про так; 2) ні: про ні [2/2] Б? 1) x: про x; 2) y: про y");
-			await account.answerQuestion("session_1", "r1", "так і x");
-			expect(sent(calls)[0].response.updatedInput).toEqual({ questions: two, answers: {}, response: "так і x" });
+			const ask = async () => pendingAsk(await account.session("session_1"));
+			expect(await ask()).toMatchObject({ text: "[1/2] А? 1) так: про так; 2) ні: про ні", question: { step: 0 } });
+			expect(await account.answerQuestion("session_1", "r1", 0, 7)).toBe("unsupported");
+			expect(await account.answerQuestion("session_1", "r1", 0, 1)).toBe("ok");
+			expect(sent(calls)).toEqual([]);
+			expect(await ask()).toMatchObject({ text: "[2/2] Б? 1) x: про x; 2) y: про y", question: { step: 1, options: ["x", "y"] } });
+			expect(await account.answerQuestion("session_1", "r1", 0, 1)).toBe("stale");
+			expect(await account.answerQuestion("session_1", "r1", 1, "свій варіант")).toBe("ok");
+			expect(sent(calls)).toHaveLength(1);
+			expect(sent(calls)[0].response.updatedInput).toEqual({ questions: two, answers: { "А?": "ні", "Б?": "свій варіант" } });
+			expect(await ask()).toBeUndefined();
+			// Новий запит у тій самій сесії починається спочатку
+			api([request("r2", two)]);
+			expect((await ask())?.question?.step).toBe(0);
+		});
 
+		it("задовгі пояснення варіантів відпадають", async () => {
+			const { account } = await loggedIn();
 			api([request("r1", [{ question: "В?", options: [{ label: "a", description: "д".repeat(QUESTION_MAX) }, { label: "b" }] }])]);
 			expect(pendingAsk(await account.session("session_1"))?.text).toBe("В? 1) a; 2) b");
 		});
