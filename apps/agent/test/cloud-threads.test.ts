@@ -152,6 +152,7 @@ describe("гілки: диктофон", () => {
 			projectPost: async () => ({ rev: 7, text: "Чат" }),
 			threads: async () => threads,
 			thread: async (id: string) => threads.find((t) => t.id === id),
+			image: async () => undefined,
 			tellThread: async (id: string, text: string) => void told.push([id, text]),
 			answerQuestion: async (...args: unknown[]) => (told.push(args), "ok"),
 			answer: async (...args: unknown[]) => (told.push(args), "ok"),

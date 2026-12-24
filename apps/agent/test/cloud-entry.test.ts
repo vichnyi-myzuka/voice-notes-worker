@@ -41,6 +41,8 @@ function fakeCloud(sessions: { id: string; title: string; status?: "working" | "
 		answer: async (id, requestId, allow) => (answered.push([id, requestId, allow]), "ok"),
 		answerQuestion: async () => "ok",
 		archive: async (id) => void archived.push(id),
+		saveImage: async () => {},
+		image: async () => undefined,
 	};
 	return { cloud, created, sent, archived, answered };
 }

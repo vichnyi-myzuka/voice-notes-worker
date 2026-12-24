@@ -45,7 +45,7 @@ When the owner should look at something in a browser (a report, a dashboard, a d
 
 ## Images for the dictaphone
 
-The owner's dictaphone shows the first `![caption](https://…)` image of your last reply (png, jpg or gif reachable over https). Files inside this VM are not reachable from outside, so a local path will not show there, and neither will a private artifact.
+To show the owner a picture on the dictaphone (a screenshot, a preview, a chart, a gif), use the `dictaphone-image` skill: it sends a file from this VM privately, in plain sessions, project chats and project threads. Never upload a picture to a public address for this.
 
 ## How to finish
 

@@ -5,7 +5,7 @@ import { display } from "./oled";
 import type { AnswerOutcome, CloudAsk, CloudSessionInfo, CloudSessions, CloudThread, Device as DevicePort, DeviceReply, DeviceSession, ReplyOutcome } from "../../domain/agent";
 
 // Диктофон дивиться на хмарні сесії Claude: список, стан, відповідь і rev беруться з самого Claude, воркер нічого не зберігає.
-// Картинка — перше https-зображення у відповіді (файли з VM сесії воркеру недоступні).
+// Картинка — перше https-зображення у відповіді, інакше остання, яку сесія надіслала сама (/device/cloud/media, interface/cloud/media.ts).
 export type CloudDeviceDeps = {
 	cloud: CloudSessions;
 	fetchImage: (url: string) => Promise<Uint8Array | undefined>;
@@ -40,10 +40,11 @@ const fullyShown = (text: string) => squash(display(text, ASK_MAX)) === squash(t
 const askKind = (ask: CloudAsk): "allow" | "deny" => (ask.allowable && fullyShown(ask.text) ? "allow" : "deny");
 
 // Що з цього видно на екрані: запит, якщо він є, інакше остання відповідь
-function shown({ info, last, kind }: { info: CloudSessionInfo; last?: { rev: number; text: string }; kind?: "project" | "thread" }): DeviceReply {
+type Seen = { info: CloudSessionInfo; last?: { rev: number; text: string }; image?: Uint8Array; kind?: "project" | "thread" };
+function shown({ info, last, image, kind }: Seen): DeviceReply {
 	const mark = { ...(kind === "project" && { project: true as const }), ...(kind === "thread" && { thread: true as const }) };
 	if (info.ask) return { rev: revOf(info.ask), status: info.status, text: info.ask.text, media: false, ask: askKind(info.ask), ...(info.ask.question && { options: info.ask.question.options }), ...mark };
-	return { rev: last?.rev ?? 0, status: info.status, text: last?.text ?? "", media: !!(last && imageUrl(last.text)), ...mark };
+	return { rev: last?.rev ?? 0, status: info.status, text: last?.text ?? "", media: !!(last && (image || imageUrl(last.text))), ...mark };
 }
 
 export class CloudDevice implements DevicePort {
@@ -87,7 +88,12 @@ export class CloudDevice implements DevicePort {
 	}
 
 	// Сесія, чат проєкту чи гілка: стан із запитом, якщо він є, і останній текст
-	private async look(id: string): Promise<{ info: CloudSessionInfo; last?: { rev: number; text: string }; kind?: "project" | "thread" } | undefined> {
+	private async look(id: string): Promise<Seen | undefined> {
+		const [seen, image] = await Promise.all([this.read(id), this.deps.cloud.image(id).catch(() => undefined)]);
+		return seen && { ...seen, ...(image && { image }) };
+	}
+
+	private async read(id: string): Promise<Seen | undefined> {
 		const project = await this.isProject(id);
 		const thread = project ? undefined : await this.deps.cloud.thread(id);
 		if (thread) return { info: thread, last: thread.post, kind: "thread" };
@@ -103,15 +109,16 @@ export class CloudDevice implements DevicePort {
 
 	async deviceMedia(deviceId: string): Promise<Uint8Array | undefined> {
 		const id = fromDeviceId(deviceId);
-		const last = id ? (await this.look(id))?.last : undefined;
-		const url = last && imageUrl(last.text);
-		if (!url) return undefined;
+		const seen = id ? await this.look(id) : undefined;
+		if (!seen?.last) return undefined;
+		const url = imageUrl(seen.last.text);
+		if (!url) return seen.image;
 		try {
 			const bytes = await this.deps.fetchImage(url);
-			return bytes && (await toMedia(bytes));
+			return (bytes && (await toMedia(bytes))) ?? seen.image;
 		} catch (err) {
 			console.error(`device media ${url}:`, err);
-			return undefined;
+			return seen.image;
 		}
 	}
 
