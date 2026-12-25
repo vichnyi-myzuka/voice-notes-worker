@@ -188,7 +188,7 @@ export type CloudSessions = {
 	lastReply(id: string): Promise<{ rev: number; text: string } | undefined>;
 	send(id: string, text: string): Promise<void>;
 	// Проєкти claude.ai, додані власником: id — сесія, що веде чат проєкту
-	projects(): Promise<{ id: string; name: string }[]>;
+	projects(): Promise<{ id: string; name: string; was?: string[] }[]>; // was — попередні сесії того самого чату
 	// Останнє повідомлення Claude в чаті проєкту
 	projectPost(id: string): Promise<{ rev: number; text: string } | undefined>;
 	// Гілки проєкту; cached — досить недавнього знімка

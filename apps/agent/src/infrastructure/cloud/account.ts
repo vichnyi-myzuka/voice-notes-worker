@@ -22,7 +22,8 @@ export type NewSessionInput = { text: string; repo?: string; title?: string; bra
 export type Storage = { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>; delete(key: string): Promise<boolean> };
 
 type Tokens = { access: string; refresh: string; expiresAt: number; refreshExpiresAt?: number; scope: string; orgUuid?: string; obtainedAt: number };
-export type SavedProject = { id: string; name: string };
+// was — попередні сесії чату: диктофон ще може тримати на екрані старий id
+export type SavedProject = { id: string; name: string; was?: string[] };
 // Гілка проєкту: стан сесії, останнє видиме повідомлення й незакрита картка рішення
 export type ThreadState = { state: SessionState; log: ThreadLog };
 type SavedThread = ThreadLog & { at?: string; requests: PendingAction[] };
@@ -287,7 +288,7 @@ export class ClaudeAccount {
 	async followProject(reported: string): Promise<SavedProject | undefined> {
 		const id = coordinatorId(reported);
 		const before = await this.savedProjects();
-		if (!id || !before.length || before.some((p) => p.id === id)) return undefined;
+		if (!id || !before.length || before.some((p) => p.id === id || p.was?.includes(id))) return undefined;
 		const { title, status } = await this.#state(id);
 		const name = projectName(title);
 		if (!name || status === "archived") return undefined;
@@ -298,14 +299,16 @@ export class ClaudeAccount {
 		const old = gone[0].id;
 		const saved = await this.savedProjects();
 		// Поки питали Claude, список міг змінити власник чи паралельний хук
-		if (!saved.some((p) => p.id === old) || saved.some((p) => p.id === id)) return undefined;
+		const replaced = saved.find((p) => p.id === old);
+		if (!replaced || saved.some((p) => p.id === id)) return undefined;
+		const moved: SavedProject = { id, name, was: [old, ...(replaced.was ?? [])].slice(0, WAS_KEPT) };
 		const notes = await this.storage.get<ThreadNotes>(`notes:${old}`);
 		await this.storage.put(`threads:${id}`, await this.#threadIds(old));
 		if (notes) await this.storage.put(`notes:${id}`, notes);
-		await this.storage.put("projects", saved.map((p) => (p.id === old ? { id, name } : p)));
+		await this.storage.put("projects", saved.map((p) => (p === replaced ? moved : p)));
 		for (const key of ["post", "threads", "notes"]) await this.storage.delete(`${key}:${old}`);
 		this.#threads.delete(old);
-		return { id, name };
+		return moved;
 	}
 
 	async removeProject(id: string): Promise<void> {
@@ -458,6 +461,8 @@ export class ClaudeAccount {
 const THREADS_KEPT = 40;
 const THREADS_SHOWN = 12;
 const NOTES_KEPT = 80;
+// Скільки попередніх сесій чату пам'ятаємо
+const WAS_KEPT = 20;
 // Як часто дивитись, чи не відкрили завершену гілку знову
 const RECHECK_MS = 20_000;
 const THREADS_FRESH_MS = 10_000;
