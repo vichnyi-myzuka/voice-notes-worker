@@ -16,6 +16,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const P = "session_01ProjectAbcd";
 const S = "session_01SessionAbcd";
+const OLD = "session_01OldChatAbcd";
 const tool = (n: number, name: string, input: unknown) => ({ sequence_num: String(n), payload: { type: "assistant", message: { content: [{ type: "tool_use", name: `mcp__hearthbot__${name}`, input }] } } });
 
 describe("проєкти: розбір", () => {
@@ -75,20 +76,24 @@ describe("проєкти: сховище", () => {
 
 		it("займає місце архівованої: порядок і гілки лишаються, старе повідомлення ні", async () => {
 			const archived = new Set<string>();
-			const { account: a, map } = await account({ [P]: title, [N]: title, [O]: 'Project coordinator ("Інший")' }, undefined, archived);
+			const { account: a, map } = await account({ [P]: title, [N]: title, session_01ThirdAbcde: title, [O]: 'Project coordinator ("Інший")' }, undefined, archived);
 			await a.addProject(P);
 			await a.addProject(O);
 			map.set(`threads:${P}`, [S]);
 			map.set(`notes:${P}`, { cmsg_1: { id: S, mark: { at: 1, resolved: true } } });
 			map.set(`post:${P}`, { rev: 900, text: "старе" });
 			archived.add(P);
-			expect(await a.followProject("cse_01NewChatAbcd")).toEqual({ id: N, name: "Recorder" });
-			expect(await a.savedProjects()).toEqual([{ id: N, name: "Recorder" }, { id: O, name: "Інший" }]);
+			expect(await a.followProject("cse_01NewChatAbcd")).toEqual({ id: N, name: "Recorder", was: [P] });
+			expect(await a.savedProjects()).toEqual([{ id: N, name: "Recorder", was: [P] }, { id: O, name: "Інший" }]);
 			expect(map.get(`threads:${N}`)).toEqual([S]);
 			expect(map.get(`notes:${N}`)).toEqual({ cmsg_1: { id: S, mark: { at: 1, resolved: true } } });
 			expect([...map.keys()].filter((k) => k.includes(P))).toEqual([]);
 			expect(await a.projectPost(N)).toBeUndefined();
 			expect(await a.followProject(N)).toBeUndefined();
+			expect(await a.followProject(P)).toBeUndefined();
+			// Ще один перезапуск: пам'ятаємо обидві попередні
+			archived.add(N);
+			expect((await a.followProject("session_01ThirdAbcde"))?.was).toEqual([N, P]);
 		});
 
 		it("нічого не міняє: стара жива, інша назва, звичайна сесія, сама архівована, дві однойменні", async () => {
@@ -127,8 +132,9 @@ describe("проєкти: диктофон", () => {
 		const told: [string, string][] = [];
 		const archived: string[] = [];
 		const cloud = {
-			projects: async () => [{ id: P, name: "Recorder" }, { id: "session_01BrokenAbcd", name: "Збій" }],
+			projects: async () => [{ id: P, name: "Recorder", was: [OLD] }, { id: "session_01BrokenAbcd", name: "Збій" }],
 			info: async (id: string) => {
+				if (id === OLD) throw new Error("архівована");
 				if (id === "session_01BrokenAbcd") throw new Error("503");
 				return { id, title: "x", status: "working" as const, asks: true, ...(ask && { ask }) };
 			},
@@ -157,6 +163,18 @@ describe("проєкти: диктофон", () => {
 		const { call } = setup();
 		expect(await (await call(`sessions/${id}`)).text()).toBe("7\tworking\nЗлито.");
 		expect(await (await call(`sessions/${toDeviceId(S)}`)).text()).toBe("3\tworking\nсесія");
+	});
+
+	it("старий id чату після перезапуску: диктофон читає новий чат, його гілки й пише в нього", async () => {
+		const { call, told } = setup();
+		const old = toDeviceId(OLD);
+		expect(await (await call(`sessions/${old}?since=900`)).text()).toBe("7\tworking\nЗлито.");
+		expect(await (await call(`projects/${old}`)).text()).toBe(`1\n${id}\tworking\tProject chat`);
+		const form = new FormData();
+		form.set("audio", new File(["x"], "a.ogg", { type: "audio/ogg" }));
+		expect((await call(`sessions/${old}/reply?based_on=900`, { method: "POST", body: form })).status).toBe(200);
+		expect(told).toEqual([[P, "що там з PR"]]);
+		expect((await call(`sessions/${old}`, { method: "DELETE" })).status).toBe(403);
 	});
 
 	it("запис іде в чат проєкту навіть зі старим rev; видалити проєкт не можна", async () => {
