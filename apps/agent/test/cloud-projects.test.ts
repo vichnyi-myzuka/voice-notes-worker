@@ -115,6 +115,56 @@ describe("проєкти: сховище", () => {
 		});
 	});
 
+	describe("чат архівовано, нової сесії ще нема (tellProject)", () => {
+		const N = "session_01NewChatAbcd";
+		const title = 'Project coordinator ("Recorder")';
+		async function chat(canUnarchive: boolean) {
+			const archived = new Set([P]);
+			const { account: a, map } = await account({ [P]: title, [N]: title }, undefined, archived);
+			const states = globalThis.fetch as unknown as (url: string) => Promise<Response>;
+			const sent: [string, string][] = [];
+			vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+				if (init?.method !== "POST") return states(url);
+				const id = /sessions\/(\w+)/.exec(url)![1];
+				if (url.endsWith("/unarchive")) return canUnarchive ? (archived.delete(id), Response.json({})) : new Response("not found", { status: 404 });
+				if (archived.has(id)) return Response.json({ error: { type: "session_not_active" } }, { status: 409 });
+				sent.push([id, JSON.parse(String(init.body)).events[0].payload.message.content]);
+				return Response.json({});
+			});
+			vi.spyOn(console, "log").mockImplementation(() => {});
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			await a.addProject(P);
+			return { a, map, sent };
+		}
+
+		it("розархівовує й шле; нова сесія застосунку потім усе одно займає місце", async () => {
+			const { a, sent } = await chat(true);
+			expect(await a.tellProject(P, "привіт")).toBe("sent");
+			expect(sent).toEqual([[P, "привіт"]]);
+			expect(await a.followProject(N)).toEqual({ id: N, name: "Recorder", was: [P] });
+			expect(await a.followProject(P)).toBeUndefined();
+			expect((await a.savedProjects())[0].id).toBe(N);
+		});
+
+		it("не вийшло: повідомлення по порядку й один раз доходять у нову сесію", async () => {
+			const { a, map, sent } = await chat(false);
+			expect(await a.tellProject(P, "перше")).toBe("queued");
+			expect(await a.tellProject(P, "друге")).toBe("queued");
+			expect(sent).toEqual([]);
+			expect((await a.followProject(N))?.id).toBe(N);
+			await a.followProject(N);
+			expect(sent).toEqual([[N, "перше"], [N, "друге"]]);
+			expect([...map.keys()].filter((k) => k.startsWith("queue:"))).toEqual([]);
+		});
+
+		it("черга лишається, якщо сесія, що повідомила про себе, ще не приймає", async () => {
+			const { a, map } = await chat(false);
+			await a.tellProject(P, "перше");
+			await a.followProject(P);
+			expect(map.get(`queue:${P}`)).toEqual(["перше"]);
+		});
+	});
+
 	it("projectPost пам'ятає останнє повідомлення, коли його вже нема серед останніх подій", async () => {
 		let events: unknown[] = [tool(5, "post_message", { text: "Готово" })];
 		const { account: a } = await account({}, () => events);

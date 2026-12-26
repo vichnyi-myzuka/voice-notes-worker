@@ -22,8 +22,8 @@ export type NewSessionInput = { text: string; repo?: string; title?: string; bra
 export type Storage = { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>; delete(key: string): Promise<boolean> };
 
 type Tokens = { access: string; refresh: string; expiresAt: number; refreshExpiresAt?: number; scope: string; orgUuid?: string; obtainedAt: number };
-// was — попередні сесії чату: диктофон ще може тримати на екрані старий id
-export type SavedProject = { id: string; name: string; was?: string[] };
+// was — попередні сесії чату: диктофон ще може тримати на екрані старий id; revived — архівовану сесію чату розархівував воркер
+export type SavedProject = { id: string; name: string; was?: string[]; revived?: boolean };
 // Гілка проєкту: стан сесії, останнє видиме повідомлення й незакрита картка рішення
 export type ThreadState = { state: SessionState; log: ThreadLog };
 type SavedThread = ThreadLog & { at?: string; requests: PendingAction[] };
@@ -195,6 +195,49 @@ export class ClaudeAccount {
 		});
 	}
 
+	// Повідомлення в чат проєкту. Нова сесія замість архівованої з'являється, лише коли хтось напише в чат із застосунку, тож архівовану
+	// розархівовуємо й шлемо ще раз. Не вийшло — повідомлення чекає на нову сесію чату (followProject): "queued".
+	async tellProject(id: string, text: string): Promise<"sent" | "queued"> {
+		try {
+			await this.send(id, text);
+			return "sent";
+		} catch (err) {
+			if (!isNotActive(err)) throw err;
+		}
+		try {
+			await this.#json("POST", `/v1/code/sessions/${encodeURIComponent(id)}/unarchive`, await this.tokens(), { platform: "claude_code_sdk", body: {} });
+			await this.send(id, text);
+		} catch (err) {
+			// Не ApiError (обрив мережі) теж у чергу: краще повтор, ніж загублений запис
+			console.error(`project chat ${id}: unarchive failed, message queued:`, err);
+			const saved = await this.savedProjects();
+			await this.#enqueue(saved.find((p) => p.was?.includes(id))?.id ?? id, [text]);
+			return "queued";
+		}
+		console.log(`project chat ${id}: unarchived`);
+		await this.storage.put("projects", (await this.savedProjects()).map((p) => (p.id === id ? { ...p, revived: true } : p)));
+		return "sent";
+	}
+
+	async #enqueue(id: string, texts: string[]): Promise<void> {
+		await this.storage.put(`queue:${id}`, [...((await this.storage.get<string[]>(`queue:${id}`)) ?? []), ...texts].slice(-QUEUE_KEPT));
+	}
+
+	// Чергу забираємо до надсилання: паралельний хук не має надіслати те саме вдруге. Що не дійшло, повертається.
+	async #deliver(id: string): Promise<void> {
+		const texts = await this.storage.get<string[]>(`queue:${id}`);
+		if (!texts?.length) return;
+		await this.storage.delete(`queue:${id}`);
+		for (let i = 0; i < texts.length; i++) {
+			try {
+				await this.send(id, texts[i]);
+			} catch (err) {
+				await this.#enqueue(id, texts.slice(i));
+				throw err;
+			}
+		}
+	}
+
 	// Відповідь на запит дозволу (Allow / Deny) — подія control_response, як у stream-json протоколі Claude Code. Дозвіл одноразовий і лише
 	// на той запит, який бачила людина: якщо його вже закрито чи сесія питає інше — "stale", нічого не шлемо.
 	async answer(sessionId: string, requestId: string, allow: boolean): Promise<"ok" | "stale" | "unsupported"> {
@@ -285,7 +328,15 @@ export class ClaudeAccount {
 	// Чат проєкту інколи перезапускається з новою сесією, а стару архівовано: писати в неї вже не можна. Нова сесія повідомляє про себе
 	// хуком Stop; якщо вона координатор проєкту з тією самою назвою, а збережену сесію архівовано, займає її місце. Гілки лишаються.
 	// Останнє повідомлення не переносимо: rev — номер події, у новій сесії він починається спочатку.
+	// Сесія, що повідомила про себе, жива: віддаємо їй повідомлення з черги (tellProject).
 	async followProject(reported: string): Promise<SavedProject | undefined> {
+		const moved = await this.#follow(reported);
+		const id = coordinatorId(reported);
+		if (id) await this.#deliver(id).catch((err) => console.error(`project chat ${id}: queue not delivered:`, err));
+		return moved;
+	}
+
+	async #follow(reported: string): Promise<SavedProject | undefined> {
 		const id = coordinatorId(reported);
 		const before = await this.savedProjects();
 		if (!id || !before.length || before.some((p) => p.id === id || p.was?.includes(id))) return undefined;
@@ -293,7 +344,8 @@ export class ClaudeAccount {
 		const name = projectName(title);
 		if (!name || status === "archived") return undefined;
 		const same = before.filter((p) => p.name === name);
-		const archived = await Promise.all(same.map(async (p) => (await this.#state(p.id)).status === "archived"));
+		// Розархівована воркером сесія жива, але якщо застосунок усе ж почав нову, чат веде нова
+		const archived = await Promise.all(same.map(async (p) => p.revived || (await this.#state(p.id)).status === "archived"));
 		const gone = same.filter((_, i) => archived[i]);
 		if (gone.length !== 1) return undefined; // стара ще жива чи незрозуміло, яку з однойменних замінити
 		const old = gone[0].id;
@@ -306,7 +358,9 @@ export class ClaudeAccount {
 		await this.storage.put(`threads:${id}`, await this.#threadIds(old));
 		if (notes) await this.storage.put(`notes:${id}`, notes);
 		await this.storage.put("projects", saved.map((p) => (p === replaced ? moved : p)));
-		for (const key of ["post", "threads", "notes"]) await this.storage.delete(`${key}:${old}`);
+		const queued = await this.storage.get<string[]>(`queue:${old}`);
+		if (queued?.length) await this.#enqueue(id, queued);
+		for (const key of ["post", "threads", "notes", "queue"]) await this.storage.delete(`${key}:${old}`);
 		this.#threads.delete(old);
 		return moved;
 	}
@@ -317,6 +371,7 @@ export class ClaudeAccount {
 		for (const thread of await this.#threadIds(id)) await this.storage.delete(`thread:${thread}`);
 		await this.storage.delete(`threads:${id}`);
 		await this.storage.delete(`notes:${id}`);
+		await this.storage.delete(`queue:${id}`);
 		this.#threads.delete(id);
 	}
 
@@ -463,6 +518,8 @@ const THREADS_SHOWN = 12;
 const NOTES_KEPT = 80;
 // Скільки попередніх сесій чату пам'ятаємо
 const WAS_KEPT = 20;
+// Скільки повідомлень чекають на нову сесію чату
+const QUEUE_KEPT = 20;
 // Як часто дивитись, чи не відкрили завершену гілку знову
 const RECHECK_MS = 20_000;
 const THREADS_FRESH_MS = 10_000;
@@ -574,6 +631,9 @@ export class ApiError extends Error {
 		super(message);
 	}
 }
+
+// Сесію архівовано: писати в неї не можна
+const isNotActive = (err: unknown) => err instanceof ApiError && err.status === 409 && err.message.includes("session_not_active");
 
 type RawEvent = { type?: string; subtype?: string; message?: { content?: unknown }; result?: unknown; status?: unknown; is_error?: unknown };
 export type SessionEvent = { type: string; text?: string; status?: string; error?: boolean };
