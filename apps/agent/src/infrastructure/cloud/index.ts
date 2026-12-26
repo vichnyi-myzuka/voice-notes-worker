@@ -110,6 +110,13 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	send(sessionId: string, text: string) {
 		return this.#account.send(sessionId, text);
 	}
+	// Повідомлення, що чекає, на диктофоні виглядає надісланим, тож про нього каже Telegram
+	async tellProject(id: string, text: string): Promise<void> {
+		if ((await this.#account.tellProject(id, text)) !== "queued") return;
+		const name = (await this.#account.savedProjects()).find((p) => p.id === id || p.was?.includes(id))?.name ?? id;
+		const page = `${(await this.ctx.storage.get<string>("origin")) ?? ""}/api/cloud/projects`;
+		await this.#notify(`⏳ Чат проєкту «${name}» має нову сесію, а я не знаю її id. Повідомлення збережено. Попроси в тому чаті id сесії й додай його тут (старий запис не прибирай): ${page}`).catch((err) => console.error("queued notice failed:", err));
+	}
 	session(sessionId: string) {
 		return this.#account.session(sessionId);
 	}
@@ -248,7 +255,7 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 			return t && thread(t);
 		},
 		tellThread: async (id, text, typed) => void (await stub.send(id, threadMessage(text, typed))),
-		tellProject: async (id, text, typed) => void (await stub.send(id, voiceMessage(text, typed))),
+		tellProject: async (id, text, typed) => void (await stub.tellProject(id, voiceMessage(text, typed))),
 		lastReply: (id) => stub.lastReply(id),
 		send: async (id, text) => void (await stub.send(id, text)),
 		answer: (id, requestId, allow) => (isCard(requestId) ? (allow ? Promise.resolve("unsupported" as const) : stub.answerCard(id, requestId, undefined)) : stub.answer(id, requestId, allow)),

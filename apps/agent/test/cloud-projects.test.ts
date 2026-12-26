@@ -108,10 +108,66 @@ describe("проєкти: сховище", () => {
 			archived.add(N);
 			expect(await a.followProject(N)).toBeUndefined();
 			archived.delete(N);
-			await a.addProject(O);
+			archived.delete(P);
+			await a.addProject(O); // обидві живі: друга не займає місця першої
+			archived.add(P);
 			archived.add(O);
 			expect(await a.followProject(N)).toBeUndefined();
 			expect((await a.savedProjects()).map((p) => p.id)).toEqual([P, O]);
+		});
+	});
+
+	describe("чат архівовано, нова сесія невідома (tellProject)", () => {
+		const N = "session_01NewChatAbcd";
+		const title = 'Project coordinator ("Recorder")';
+		async function chat() {
+			const archived = new Set<string>();
+			const { account: a, map } = await account({ [P]: title, [N]: title }, undefined, archived);
+			const states = globalThis.fetch as unknown as (url: string) => Promise<Response>;
+			const sent: [string, string][] = [];
+			vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+				if (init?.method !== "POST") return states(url);
+				const id = /sessions\/(\w+)/.exec(url)![1];
+				if (!url.endsWith("/events")) throw new Error(`зайвий виклик ${url}`);
+				if (archived.has(id)) return Response.json({ error: { type: "session_not_active" } }, { status: 409 });
+				sent.push([id, JSON.parse(String(init.body)).events[0].payload.message.content]);
+				return Response.json({});
+			});
+			vi.spyOn(console, "log").mockImplementation(() => {});
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			await a.addProject(P);
+			map.set(`threads:${P}`, [S]);
+			archived.add(P);
+			return { a, map, sent };
+		}
+
+		it("живий чат: надсилає одразу; інша помилка лишається помилкою", async () => {
+			const { a, sent } = await chat();
+			expect(await a.tellProject(N, "привіт")).toBe("sent");
+			expect(sent).toEqual([[N, "привіт"]]);
+			vi.stubGlobal("fetch", async () => new Response("overloaded", { status: 503 }));
+			await expect(a.tellProject(N, "ще")).rejects.toThrow("503");
+		});
+
+		for (const [how, report] of [["хук", "followProject"], ["сторінка", "addProject"]] as const)
+			it(`${how} приносить нову сесію: вона займає місце старої й отримує чергу по порядку й один раз`, async () => {
+				const { a, map, sent } = await chat();
+				expect(await a.tellProject(P, "перше")).toBe("queued");
+				expect(await a.tellProject(P, "друге")).toBe("queued");
+				expect(sent).toEqual([]);
+				expect((await a[report](N))?.id).toBe(N);
+				await a[report](N);
+				expect(sent).toEqual([[N, "перше"], [N, "друге"]]);
+				expect((await a.savedProjects()).map((p) => p.id)).toEqual([N]);
+				expect(map.get(`threads:${N}`)).toEqual([S]);
+				expect([...map.keys()].filter((k) => k.startsWith("queue:"))).toEqual([]);
+			});
+
+		it("черга лишається, якщо сесія, що повідомила про себе, ще не приймає", async () => {
+			const { a, map } = await chat();
+			await a.tellProject(P, "перше");
+			await a.followProject(P);
+			expect(map.get(`queue:${P}`)).toEqual(["перше"]);
 		});
 	});
 
