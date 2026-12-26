@@ -15,6 +15,7 @@ import type { DeviceEnv } from "../../env";
 //                                                     з варіантами відповіді на питання (без тіла, якщо since = rev)
 //   GET  /device/sessions/<id>/media               → бінарне тіло PBM (P4) (картинка чи GIF 128x64 з відповіді) | 404
 //   POST /device/sessions/<id>/reply?based_on=<rev> → multipart з полем audio: 200 ok | 409 stale | 422 порожньо | 404
+//                                                     або text/plain: набраний текст (настінна панель, vichnyi-myzuka/air), до 2000 знаків; відповіді ті самі, задовгий — 413
 //   POST /device/sessions/<id>/allow|deny?based_on=<rev> → відповідь на запит дозволу: 200 ok | 409 stale | 422 лише в застосунку | 404
 //   POST /device/sessions/<id>/choose?based_on=<rev>&option=<n> → варіант (з 0) відповіді на питання агента: 200 ok | 409 stale | 422 нема такого | 404
 //   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 403 це проєкт чи гілка | 404 невідома чи вже видалена
@@ -24,6 +25,7 @@ export const DEVICE_PATH = "/device";
 type DeviceAgent = Device & Pick<Sessions, "remove"> & { deviceProjects?(): Promise<DeviceSession[]>; deviceThreads?(project: string): Promise<DeviceSession[] | undefined>; deviceAnswer?(id: string, allow: boolean, basedOn: number): Promise<AnswerOutcome>; deviceChoose?(id: string, option: number, basedOn: number): Promise<AnswerOutcome> };
 
 const ID = /^[a-z0-9-]{8,64}$/;
+const TYPED_MAX = 2000;
 const U32 = /^\d{1,10}$/;
 
 const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
@@ -105,7 +107,14 @@ function outcomeText(outcome: AnswerOutcome): Response {
 
 async function answer(req: Request, agent: Device, llm: Llm, id: string, basedOn: string | null): Promise<Response> {
 	if (basedOn === null || !U32.test(basedOn)) return text("based_on is required", 400);
-	if (!(req.headers.get("content-type") ?? "").startsWith("multipart/form-data")) return text("multipart/form-data expected", 400);
+	const type = req.headers.get("content-type") ?? "";
+	if (type.startsWith("text/plain")) {
+		const typed = (await req.text()).trim();
+		if (!typed) return text("empty text", 422);
+		if (Array.from(typed).length > TYPED_MAX) return text("too long", 413);
+		return outcomeText(await agent.deviceResume(id, typed, Number(basedOn), true));
+	}
+	if (!type.startsWith("multipart/form-data")) return text("multipart/form-data or text/plain expected", 400);
 	const audio = (await req.formData().catch(() => null))?.get("audio");
 	if (!audio || typeof audio === "string") return text("missing audio field", 400);
 	const data = await audio.arrayBuffer();
@@ -123,7 +132,5 @@ async function answer(req: Request, agent: Device, llm: Llm, id: string, basedOn
 	if (!spoken) return text("empty transcript", 422);
 
 	// based_on звіряється вже після розшифровки (агент міг написати нове), перевірка й передача — усередині Durable Object.
-	const outcome = await agent.deviceResume(id, spoken, Number(basedOn));
-	if (outcome === "unknown") return text("unknown session", 404);
-	return outcome === "stale" ? text("stale", 409) : text("ok");
+	return outcomeText(await agent.deviceResume(id, spoken, Number(basedOn)));
 }

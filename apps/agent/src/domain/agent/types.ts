@@ -165,7 +165,8 @@ export type Device = {
 	deviceMedia(id: string): Promise<Uint8Array | undefined>;
 	// Передає text у сесію як уточнення (як resume), але лише якщо rev відповіді досі дорівнює basedOn; перевірка й постановка
 	// в чергу йдуть без переривань усередині Durable Object. stale — агент написав нове, у сесію нічого не передано.
-	deviceResume(id: string, text: string, basedOn: number): Promise<ReplyOutcome>;
+	// typed — текст набрано на настінній панелі, а не розпізнано з голосу.
+	deviceResume(id: string, text: string, basedOn: number, typed?: boolean): Promise<ReplyOutcome>;
 };
 
 // Хмарні сесії Claude: агенти працюють у застосунку Claude (claude.ai/code), воркер лише створює сесії й читає їх для диктофона.
@@ -195,10 +196,10 @@ export type CloudSessions = {
 	threads(project: string, cached: boolean): Promise<CloudThread[]>;
 	// undefined — це не гілка доданого проєкту
 	thread(id: string): Promise<CloudThread | undefined>;
-	// Голосове повідомлення власника в гілку проєкту
-	tellThread(id: string, text: string): Promise<void>;
-	// Голосове повідомлення власника в чат проєкту
-	tellProject(id: string, text: string): Promise<void>;
+	// Повідомлення власника в гілку проєкту: голос із диктофона чи набране на панелі (typed)
+	tellThread(id: string, text: string, typed?: boolean): Promise<void>;
+	// Те саме в чат проєкту
+	tellProject(id: string, text: string, typed?: boolean): Promise<void>;
 	// Одноразова відповідь на запит дозволу; "stale" — сесія вже питає не це
 	answer(id: string, requestId: string, allow: boolean): Promise<"ok" | "stale" | "unsupported">;
 	// Відповідь на питання агента: номер варіанта (з 0) чи слова; "unsupported" — такого варіанта нема

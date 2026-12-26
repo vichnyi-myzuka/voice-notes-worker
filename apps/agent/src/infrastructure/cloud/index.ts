@@ -247,8 +247,8 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 			const t = (await stub.thread(id)) as unknown as ThreadState | undefined;
 			return t && thread(t);
 		},
-		tellThread: async (id, text) => void (await stub.send(id, threadMessage(text))),
-		tellProject: async (id, text) => void (await stub.send(id, voiceMessage(text))),
+		tellThread: async (id, text, typed) => void (await stub.send(id, threadMessage(text, typed))),
+		tellProject: async (id, text, typed) => void (await stub.send(id, voiceMessage(text, typed))),
 		lastReply: (id) => stub.lastReply(id),
 		send: async (id, text) => void (await stub.send(id, text)),
 		answer: (id, requestId, allow) => (isCard(requestId) ? (allow ? Promise.resolve("unsupported" as const) : stub.answerCard(id, requestId, undefined)) : stub.answer(id, requestId, allow)),
