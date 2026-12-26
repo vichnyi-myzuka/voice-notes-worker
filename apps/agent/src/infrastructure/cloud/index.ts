@@ -114,7 +114,8 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	async tellProject(id: string, text: string): Promise<void> {
 		if ((await this.#account.tellProject(id, text)) !== "queued") return;
 		const name = (await this.#account.savedProjects()).find((p) => p.id === id || p.was?.includes(id))?.name ?? id;
-		await this.#notify(`⏳ Чат проєкту «${name}» закрито, відновити його не вдалося. Повідомлення збережено: напиши будь-що в цей чат у застосунку Claude, і воно дійде.`).catch((err) => console.error("queued notice failed:", err));
+		const page = `${(await this.ctx.storage.get<string>("origin")) ?? ""}/api/cloud/projects`;
+		await this.#notify(`⏳ Чат проєкту «${name}» має нову сесію, а я не знаю її id. Повідомлення збережено. Попроси в тому чаті id сесії й додай його тут (старий запис не прибирай): ${page}`).catch((err) => console.error("queued notice failed:", err));
 	}
 	session(sessionId: string) {
 		return this.#account.session(sessionId);

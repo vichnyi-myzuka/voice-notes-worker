@@ -22,8 +22,8 @@ export type NewSessionInput = { text: string; repo?: string; title?: string; bra
 export type Storage = { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>; delete(key: string): Promise<boolean> };
 
 type Tokens = { access: string; refresh: string; expiresAt: number; refreshExpiresAt?: number; scope: string; orgUuid?: string; obtainedAt: number };
-// was — попередні сесії чату: диктофон ще може тримати на екрані старий id; revived — архівовану сесію чату розархівував воркер
-export type SavedProject = { id: string; name: string; was?: string[]; revived?: boolean };
+// was — попередні сесії чату: диктофон ще може тримати на екрані старий id
+export type SavedProject = { id: string; name: string; was?: string[] };
 // Гілка проєкту: стан сесії, останнє видиме повідомлення й незакрита картка рішення
 export type ThreadState = { state: SessionState; log: ThreadLog };
 type SavedThread = ThreadLog & { at?: string; requests: PendingAction[] };
@@ -195,27 +195,21 @@ export class ClaudeAccount {
 		});
 	}
 
-	// Повідомлення в чат проєкту. Нова сесія замість архівованої з'являється, лише коли хтось напише в чат із застосунку, тож архівовану
-	// розархівовуємо й шлемо ще раз. Не вийшло — повідомлення чекає на нову сесію чату (followProject): "queued".
+	// Повідомлення в чат проєкту. Якщо збережену сесію архівовано, чат веде вже інша, а її id ми не знаємо: повідомлення чекає на неї
+	// (followProject, addProject). Розархівовувати стару не можна: відповідав би координатор, якого в чаті вже нема.
 	async tellProject(id: string, text: string): Promise<"sent" | "queued"> {
 		try {
 			await this.send(id, text);
 			return "sent";
 		} catch (err) {
-			if (!isNotActive(err)) throw err;
+			if (!(err instanceof ApiError && err.status === 409 && err.message.includes("session_not_active"))) throw err;
 		}
-		try {
-			await this.#json("POST", `/v1/code/sessions/${encodeURIComponent(id)}/unarchive`, await this.tokens(), { platform: "claude_code_sdk", body: {} });
-			await this.send(id, text);
-		} catch (err) {
-			// Не ApiError (обрив мережі) теж у чергу: краще повтор, ніж загублений запис
-			console.error(`project chat ${id}: unarchive failed, message queued:`, err);
-			const saved = await this.savedProjects();
-			await this.#enqueue(saved.find((p) => p.was?.includes(id))?.id ?? id, [text]);
-			return "queued";
-		}
-		console.log(`project chat ${id}: unarchived`);
-		await this.storage.put("projects", (await this.savedProjects()).map((p) => (p.id === id ? { ...p, revived: true } : p)));
+		const now = (await this.savedProjects()).find((p) => p.was?.includes(id))?.id;
+		await this.#enqueue(now ?? id, [text]);
+		console.log(`project chat ${id}: archived, message queued`);
+		if (!now) return "queued";
+		// Поки надсилали, чат перейшов на нову сесію
+		await this.#deliver(now);
 		return "sent";
 	}
 
@@ -315,11 +309,17 @@ export class ClaudeAccount {
 		return (await this.storage.get<SavedProject[]>("projects")) ?? [];
 	}
 
-	// undefined — вставлено не id чату проєкту (помилка мережі чи невідомий id — виняток)
+	// undefined — вставлено не id чату проєкту (помилка мережі чи невідомий id — виняток). Якщо в списку є архівований чат з тією самою
+	// назвою, новий стає на його місце з його гілками й повідомленнями, що чекали.
 	async addProject(pasted: string): Promise<SavedProject | undefined> {
 		const id = coordinatorId(pasted);
-		const name = id && projectName((await this.session(id)).title);
+		const { title, status } = id ? await this.session(id) : {};
+		const name = projectName(title);
 		if (!id || !name) return undefined;
+		if (status !== "archived" && !(await this.savedProjects()).some((p) => p.id === id) && (await this.#replaceArchived(id, name))) {
+			await this.#deliver(id).catch((err) => console.error(`project chat ${id}: queue not delivered:`, err));
+			return { id, name };
+		}
 		const saved = (await this.savedProjects()).filter((p) => p.id !== id);
 		await this.storage.put("projects", [...saved, { id, name }]);
 		return { id, name };
@@ -343,9 +343,14 @@ export class ClaudeAccount {
 		const { title, status } = await this.#state(id);
 		const name = projectName(title);
 		if (!name || status === "archived") return undefined;
+		return this.#replaceArchived(id, name);
+	}
+
+	// Ставить сесію id на місце архівованого чату з тією самою назвою; undefined — такого нема або їх кілька
+	async #replaceArchived(id: string, name: string): Promise<SavedProject | undefined> {
+		const before = await this.savedProjects();
 		const same = before.filter((p) => p.name === name);
-		// Розархівована воркером сесія жива, але якщо застосунок усе ж почав нову, чат веде нова
-		const archived = await Promise.all(same.map(async (p) => p.revived || (await this.#state(p.id)).status === "archived"));
+		const archived = await Promise.all(same.map(async (p) => (await this.#state(p.id)).status === "archived"));
 		const gone = same.filter((_, i) => archived[i]);
 		if (gone.length !== 1) return undefined; // стара ще жива чи незрозуміло, яку з однойменних замінити
 		const old = gone[0].id;
@@ -631,9 +636,6 @@ export class ApiError extends Error {
 		super(message);
 	}
 }
-
-// Сесію архівовано: писати в неї не можна
-const isNotActive = (err: unknown) => err instanceof ApiError && err.status === 409 && err.message.includes("session_not_active");
 
 type RawEvent = { type?: string; subtype?: string; message?: { content?: unknown }; result?: unknown; status?: unknown; is_error?: unknown };
 export type SessionEvent = { type: string; text?: string; status?: string; error?: boolean };
