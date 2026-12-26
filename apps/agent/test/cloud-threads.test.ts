@@ -247,6 +247,8 @@ describe("гілки: диктофон", () => {
 		expect(told).toEqual([[A, "давай"]]);
 		expect((await call(`sessions/${a}`, { method: "DELETE" }))[0]).toBe(403);
 		expect(threadMessage("давай").startsWith("давай\n\n")).toBe(true);
+		expect(threadMessage("давай")).toContain("голосове");
+		expect(threadMessage("давай", true)).not.toContain("голосове");
 	});
 
 	it("картка рішення: варіант, голос і Deny відповідають саме на неї", async () => {

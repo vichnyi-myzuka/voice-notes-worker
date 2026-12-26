@@ -128,17 +128,17 @@ export class CloudDevice implements DevicePort {
 
 	// Уточнення голосом іде в сесію, лише якщо агент не написав нового з того, що бачив диктофон (rev = basedOn). У чаті проєкту йде
 	// кілька справ одразу, тож нове повідомлення там не робить запис застарілим.
-	async deviceResume(deviceId: string, text: string, basedOn: number): Promise<ReplyOutcome> {
+	async deviceResume(deviceId: string, text: string, basedOn: number, typed = false): Promise<ReplyOutcome> {
 		const { cloud } = this.deps;
 		const seen = await this.look(deviceId);
 		if (!seen) return "unknown";
 		const { id } = seen;
-		if (seen.kind === "project") return await cloud.tellProject(id, text), "ok";
+		if (seen.kind === "project") return await cloud.tellProject(id, text, typed), "ok";
 		if (shown(seen).rev !== basedOn) return "stale";
 		// На екрані питання агента: сесія стоїть, доки не отримає відповідь саме на нього, звичайна репліка її не зрушить
 		const ask = seen.info.ask;
 		if (ask?.question) return (await cloud.answerQuestion(id, ask.requestId, ask.question.step, text)) === "ok" ? "ok" : "stale";
-		await (seen.kind === "thread" ? cloud.tellThread(id, text) : cloud.send(id, text));
+		await (seen.kind === "thread" ? cloud.tellThread(id, text, typed) : cloud.send(id, text));
 		return "ok";
 	}
 

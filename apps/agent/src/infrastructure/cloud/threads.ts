@@ -1,4 +1,4 @@
-import { lastPost, type ProjectEvent, type ProjectPost } from "./projects";
+import { lastPost, ownerSource, type ProjectEvent, type ProjectPost } from "./projects";
 
 // Гілки проєкту claude.ai для диктофона (docs/cloud-sessions.md, «Гілки проєктів»). Кожна гілка — окрема сесія, але в списку сесій API
 // її немає: id видно лише в подіях сесії координатора. Запитання гілка ставить карткою рішення (request_decision), про яку стан сесії мовчить.
@@ -142,14 +142,14 @@ export const cardRequestId = (t: ThreadLog) => t.card && `card:${t.card.id}:${la
 export const cardNote = (t: ThreadLog) => later(t)?.text;
 
 // Запис із диктофона в гілку: як і в чаті проєкту, самого тексту там не видно
-export const threadMessage = (text: string) =>
-	`${text}\n\n(Це голосове повідомлення власника з диктофона, розпізнане автоматично. У гілці його не видно: почни відповідь із нього самого, цитатою через «>», а далі відповідай коротко, бо диктофон має малий екран.)`;
+export const threadMessage = (text: string, typed = false) =>
+	`${text}\n\n(${ownerSource(typed)} У гілці його не видно: почни відповідь із нього самого, цитатою через «>», а далі відповідай коротко, бо ${typed ? "панель показує лише початок довгого тексту" : "диктофон має малий екран"}.)`;
 
 // Відповідь на картку: назва вибраного варіанта, розпізнаний голос або undefined, коли картку пропустили (Deny)
 export function cardMessage(reply: string | number | undefined, card: Card): string {
 	const [text, how] =
 		typeof reply === "number" ? [card.options[reply].label, "Це точний вибір варіанта в меню: закрий картку через close_decision з ним і продовжуй."]
 		: reply === undefined ? ["Пропустити", "Жодного варіанта не вибрано, згоди нема: закрий картку через close_decision без chose і нічого з неї не роби."]
-		: [reply, "Голос розпізнано автоматично. Якщо ясно, який варіант вибрано, закрий картку через close_decision і продовжуй. Якщо ні, коротко перепитай."];
+		: [reply, "Це слова власника: голос, розпізнаний автоматично, або набраний текст. Якщо ясно, який варіант вибрано, закрий картку через close_decision і продовжуй. Якщо ні, коротко перепитай."];
 	return `${text}\n\n(Це відповідь власника з диктофона на твою картку рішення «${card.question}», ${answered(card.id)}. ${how} У гілці цієї відповіді не видно: почни своє повідомлення з неї, цитатою через «>».)`;
 }

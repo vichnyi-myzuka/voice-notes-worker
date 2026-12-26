@@ -157,6 +157,19 @@ describe("HTTP /device/*", () => {
 		expect(sessions.get("sess-aaaa")?.messages).toHaveLength(1);
 	});
 
+	it("reply з набраним текстом іде в сесію без розпізнавання", async () => {
+		const { deps, sessions } = await setup();
+		const typed = (body: string, basedOn = 7) =>
+			handleDevice(new Request(`https://agent.example/device/sessions/sess-aaaa/reply?based_on=${basedOn}`, { method: "POST", headers: { ...headers, "content-type": "text/plain; charset=utf-8" }, body }), env, deps);
+		expect((await typed("Так", 6)).status).toBe(409);
+		expect((await typed("  \n")).status).toBe(422);
+		expect((await typed("я".repeat(2001))).status).toBe(413);
+		expect(sessions.get("sess-aaaa")?.messages).toHaveLength(1);
+		const res = await typed(" Так, роби\nдалі ");
+		expect([res.status, await res.text()]).toEqual([200, "ok"]);
+		expect(sessions.get("sess-aaaa")?.messages.at(-1)).toBe("Так, роби\nдалі");
+	});
+
 	it("порожня розшифровка: 422, без based_on чи аудіо: 400", async () => {
 		const { deps, sessions } = await setup("   ");
 		expect((await handleDevice(audio("/sessions/sess-aaaa/reply?based_on=7"), env, deps)).status).toBe(422);
