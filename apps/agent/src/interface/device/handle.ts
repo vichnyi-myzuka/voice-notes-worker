@@ -1,6 +1,6 @@
 import { safeEqual, type Llm } from "@voice-notes/core";
 import type { AnswerOutcome, Device, DeviceSession, Sessions } from "../../domain/agent";
-import { REPLY_MAX, TITLE_MAX, display } from "../../application/device";
+import { FULL_MAX, REPLY_MAX, TITLE_MAX, display, full } from "../../application/device";
 import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, VOICE_HINT, withDeadline } from "../../application/voice";
 import type { DeviceEnv } from "../../env";
 
@@ -13,6 +13,8 @@ import type { DeviceEnv } from "../../env";
 //   GET  /device/projects/<id>                     → чат проєкту і його гілки, той самий формат; їхній id теж діє в /device/sessions/<id> | 404
 //   GET  /device/sessions/<id>[?since=<rev>]       → `rev<TAB>стан[<TAB>media][<TAB><TAB>allow|deny[<TAB>N]]`, далі рядок тексту останньої відповіді агента й N рядків
 //                                                     з варіантами відповіді на питання (без тіла, якщо since = rev)
+//        …&format=md                             → для великого екрана (настінна панель): `rev<TAB>стан<TAB>[media]<TAB>[allow|deny]<TAB>N<TAB>md`, N рядків з варіантами,
+//                                                     решта — текст як є: Markdown, рядки, усі символи, до 8000 знаків
 //   GET  /device/sessions/<id>/media               → бінарне тіло PBM (P4) (картинка чи GIF 128x64 з відповіді) | 404
 //   POST /device/sessions/<id>/reply?based_on=<rev> → multipart з полем audio: 200 ok | 409 stale | 422 порожньо | 404
 //                                                     або text/plain: набраний текст (настінна панель, vichnyi-myzuka/air), до 2000 знаків; відповіді ті самі, задовгий — 413
@@ -58,7 +60,7 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm }:
 	if (sub === "/choose") return req.method === "POST" ? choose(agent, id, url.searchParams) : text("method not allowed", 405);
 	if (!sub) {
 		if (req.method === "DELETE") return drop(agent, id);
-		return req.method === "GET" ? current(agent, id, url.searchParams.get("since")) : text("method not allowed", 405);
+		return req.method === "GET" ? current(agent, id, url.searchParams) : text("method not allowed", 405);
 	}
 	return req.method === "POST" ? answer(req, agent, llm, id, url.searchParams.get("based_on")) : text("method not allowed", 405);
 }
@@ -80,11 +82,18 @@ async function media(agent: Device, id: string): Promise<Response> {
 	return new Response(body, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store", "content-length": String(body.byteLength) } });
 }
 
-async function current(agent: Device, id: string, since: string | null): Promise<Response> {
+async function current(agent: Device, id: string, params: URLSearchParams): Promise<Response> {
 	const reply = await agent.deviceReply(id);
 	if (!reply) return text("unknown session", 404);
+	const since = params.get("since");
+	const same = since !== null && U32.test(since) && Number(since) === reply.rev;
+	if (params.get("format") === "md") {
+		const options = reply.options ?? [];
+		const head = [reply.rev, reply.status, reply.media ? "media" : "", reply.ask ?? "", options.length, "md"].join("\t");
+		return text(same ? head : [head, ...options.map((o) => full(o, TITLE_MAX * 2).replace(/\s+/g, " ")), full(reply.text, FULL_MAX)].join("\n"));
+	}
 	const head = `${reply.rev}\t${reply.status}${reply.media || reply.ask ? `\t${reply.media ? "media" : ""}` : ""}${reply.ask ? `\t${reply.ask}` : ""}${reply.options ? `\t${reply.options.length}` : ""}`;
-	const body = since !== null && U32.test(since) && Number(since) === reply.rev ? "" : [display(reply.text, REPLY_MAX), ...(reply.options ?? []).map((o) => display(o, TITLE_MAX))].join("\n");
+	const body = same ? "" : [display(reply.text, REPLY_MAX), ...(reply.options ?? []).map((o) => display(o, TITLE_MAX))].join("\n");
 	return text(body ? `${head}\n${body}` : head);
 }
 

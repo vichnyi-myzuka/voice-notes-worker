@@ -47,3 +47,11 @@ export function display(text: string, max: number): string {
 
 export const TITLE_MAX = 100;
 export const REPLY_MAX = 1500;
+
+// Для настінної панелі: розмітка, рядки й усі символи лишаються, зникають лише керівні.
+export const FULL_MAX = 8000;
+export function full(text: string, max: number): string {
+	// eslint-disable-next-line no-control-regex
+	const chars = Array.from(text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim());
+	return chars.length <= max ? chars.join("") : chars.slice(0, max - 1).join("").trimEnd() + "…";
+}
