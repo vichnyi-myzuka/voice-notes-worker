@@ -192,6 +192,12 @@ export type CalendarChange = { etag: string; title?: string; place?: string; sta
 // login — нема входу чи дозволу на зміну; gone — події нема; stale — її змінили; refused — Google цього не дозволяє
 export type CalendarRefusal = "login" | "gone" | "stale" | "refused";
 
+// Для голосу настінної панелі: останнє повідомлення чату проєкту чи гілки (project — id проєкту, у чату той самий, що й id)
+export type DeviceNews = { id: string; rev: number; project: string; title: string };
+export type SpokenReply = { title: string; text: string };
+// Голос: MP3 24 кГц, один канал
+export type Speech = { say(text: string, voice: string): Promise<Uint8Array> };
+
 // Хмарні сесії Claude: агенти працюють у застосунку Claude (claude.ai/code), воркер лише створює сесії й читає їх для диктофона.
 // Реалізує infrastructure/cloud; id — id сесії Claude (`session_…`). Усе береться з самого Claude, воркер зберігає лише проєкти, id їхніх гілок і останнє прочитане в них.
 export type CloudTask = { text: string; title?: string; repo?: string; branch?: string; model?: string };
