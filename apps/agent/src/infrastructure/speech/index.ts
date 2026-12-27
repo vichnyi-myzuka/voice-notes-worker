@@ -1,30 +1,24 @@
-// Голос настінної панелі: Google Cloud Text-to-Speech, голоси Chirp 3 HD. Ключ API (GOOGLE_TTS_KEY) іде в заголовку й назовні не потрапляє.
+// Голос настінної панелі: ElevenLabs через Cloudflare AI Gateway. Ключа немає: Cloudflare списує кредити акаунта (Unified Billing).
 import type { Speech } from "../../domain/agent";
 
-const URL_ = "https://texttospeech.googleapis.com/v1/text:synthesize";
-// Панель програє саме 48 кГц
-const RATE = 48_000;
+const MODEL = "elevenlabs/eleven-flash-v2-5";
 const TIMEOUT_MS = 20_000;
 
-export function googleSpeech(key: string | undefined): Speech | undefined {
-	if (!key) return undefined;
+// Каталог чужих моделей ширший за типи Ai, тож описуємо лише потрібне
+type Runner = { run(model: string, input: Record<string, unknown>, options: { gateway: { id: string } }): Promise<unknown> };
+type Answer = { audio?: string; result?: { audio?: string } };
+
+export function elevenSpeech(ai: Pick<Ai, "run">): Speech {
 	return {
 		async say(text, voice) {
-			const res = await fetch(URL_, {
-				method: "POST",
-				headers: { "x-goog-api-key": key, "content-type": "application/json" },
-				body: JSON.stringify({
-					input: { text },
-					voice: { languageCode: "uk-UA", name: `uk-UA-Chirp3-HD-${voice}` },
-					audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: RATE },
-				}),
-				signal: AbortSignal.timeout(TIMEOUT_MS),
-			});
-			// Текст помилки Google пояснює причину (ключ, оплата, ліміт); ключа в ньому немає
-			if (!res.ok) throw new Error(`Google TTS ${res.status}: ${(await res.text()).slice(0, 300)}`);
-			const { audioContent } = await res.json<{ audioContent?: string }>();
-			if (!audioContent) throw new Error("Google TTS: порожня відповідь");
-			return Uint8Array.from(atob(audioContent), (c) => c.charCodeAt(0)); // WAV, 16 біт, один канал
+			const input = { text, voice_id: voice, language_code: "uk", output_format: "mp3_24000_48" };
+			const answer = (await (ai as unknown as Runner).run(MODEL, input, { gateway: { id: "default" } })) as Answer;
+			// Відповідь — адреса готового файлу
+			const url = answer.result?.audio ?? answer.audio;
+			if (!url?.startsWith("https://")) throw new Error("ElevenLabs: у відповіді немає аудіо");
+			const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+			if (!res.ok) throw new Error(`ElevenLabs: аудіо ${res.status}`);
+			return new Uint8Array(await res.arrayBuffer());
 		},
 	};
 }

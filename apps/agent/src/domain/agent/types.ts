@@ -195,7 +195,7 @@ export type CalendarRefusal = "login" | "gone" | "stale" | "refused";
 // Для голосу настінної панелі: останнє повідомлення чату проєкту чи гілки (project — id проєкту, у чату той самий, що й id)
 export type DeviceNews = { id: string; rev: number; project: string; title: string };
 export type SpokenReply = { title: string; text: string };
-// Голос: WAV 48 кГц, 16 біт, один канал
+// Голос: MP3 24 кГц, один канал
 export type Speech = { say(text: string, voice: string): Promise<Uint8Array> };
 
 // Хмарні сесії Claude: агенти працюють у застосунку Claude (claude.ai/code), воркер лише створює сесії й читає їх для диктофона.

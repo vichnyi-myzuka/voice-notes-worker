@@ -2,7 +2,7 @@
 import type { Env } from "./env";
 import { cloudCalendar, cloudLog, cloudSessions } from "./infrastructure/cloud";
 import { firmware } from "./infrastructure/firmware";
-import { googleSpeech } from "./infrastructure/speech";
+import { elevenSpeech } from "./infrastructure/speech";
 import { workersLlm } from "@voice-notes/core";
 import { CALENDAR_LOGIN_PATH, CLOUD_API_PATH, CLOUD_FIRMWARE_PATH, CLOUD_HOOK_PATH, CLOUD_MCP_PATH, CLOUD_MEDIA_PATH, MCP_PATH, SHORTCUT_PATH, handleCloud, handleCloudFirmware, handleCloudMcp, handleCloudMedia, handleMcp, handleShortcut } from "./interface/cloud";
 import { CloudDevice } from "./application/device";
@@ -44,7 +44,7 @@ export default {
 			const cloud = cloudLog(env.CLOUD_LOG); // один DO: журнал маршруту, входи в claude.ai, Сільпо й Google Calendar
 			return handleCloud(req, env, cloud, cloud, cloud, cloud);
 		}
-		if (url.pathname.startsWith(`${DEVICE_PATH}/`)) return handleDevice(req, env, { agent: new CloudDevice({ cloud: cloudSessions(env.CLOUD_LOG), fetchImage }), llm: workersLlm(env), calendar: cloudCalendar(env.CLOUD_LOG), voices: googleSpeech(env.GOOGLE_TTS_KEY) });
+		if (url.pathname.startsWith(`${DEVICE_PATH}/`)) return handleDevice(req, env, { agent: new CloudDevice({ cloud: cloudSessions(env.CLOUD_LOG), fetchImage }), llm: workersLlm(env), calendar: cloudCalendar(env.CLOUD_LOG), voices: elevenSpeech(env.AI) });
 		return retiredPage();
 	},
 } satisfies ExportedHandler<Env>;

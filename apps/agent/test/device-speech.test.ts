@@ -3,7 +3,7 @@ import type { Llm } from "@voice-notes/core";
 import { CloudDevice, askRev, speakable, toDeviceId } from "../src/application/device";
 import type { CloudSessions, CloudThread, Speech } from "../src/domain/agent";
 import type { Env } from "../src/env";
-import { googleSpeech } from "../src/infrastructure/speech";
+import { elevenSpeech } from "../src/infrastructure/speech";
 import { handleDevice } from "../src/interface/device";
 
 vi.mock("../../../packages/core/src/infrastructure/security", () => ({ safeEqual: async (a: string, b: string) => a === b }));
@@ -62,35 +62,35 @@ describe("новини й голос", () => {
 	it("голос: назва й текст, лише для актуального rev", async () => {
 		const say = vi.fn(async () => new Uint8Array([1, 2]));
 		const call = setup({ say });
-		const res = await call(`sessions/${a}/speech?rev=5&voice=Puck`);
-		expect([res.status, res.headers.get("content-type"), (await res.arrayBuffer()).byteLength]).toEqual([200, "audio/wav", 2]);
+		const res = await call(`sessions/${a}/speech?rev=5&voice=alex`);
+		expect([res.status, res.headers.get("content-type"), (await res.arrayBuffer()).byteLength]).toEqual([200, "audio/mpeg", 2]);
 		await call(`sessions/${p}/speech?rev=7`);
-		await call("speech?voice=Leda");
-		expect(say.mock.calls).toEqual([["Гілка. Готово.", "Puck"], ["Air. Чат.", "Kore"], [expect.stringContaining("Привіт"), "Leda"]]);
+		await call("speech?voice=vira");
+		expect(say.mock.calls).toEqual([["Гілка. Готово.", "9Sj8ugvpK1DmcAXyvi3a"], ["Air. Чат.", "X1WtgMmQUBwtiAPn4j1P"], [expect.stringContaining("Привіт"), "nCqaTnIbLdME87OuQaZY"]]);
 		expect((await call(`sessions/${a}/speech?rev=4`)).status).toBe(409);
 		expect((await call(`sessions/${a}/speech`)).status).toBe(400);
-		expect((await call(`sessions/${a}/speech?rev=5&voice=../x`)).status).toBe(400);
+		expect((await call(`sessions/${a}/speech?rev=5&voice=constructor`)).status).toBe(400);
 		expect((await call(`sessions/${a}/speech?rev=5`, "POST")).status).toBe(405);
 		expect(say).toHaveBeenCalledTimes(3);
 	});
-	it("без ключа 503, збій Google 502", async () => {
+	it("збій голосу 502", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
-		expect((await setup()(`sessions/${a}/speech?rev=5`)).status).toBe(503);
 		expect((await setup({ say: async () => Promise.reject(new Error("x")) })("speech")).status).toBe(502);
 	});
 });
 
-describe("Google TTS", () => {
-	it("ключ у заголовку, WAV із base64; помилка кидається", async () => {
-		expect(googleSpeech(undefined)).toBeUndefined();
-		const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ audioContent: btoa("RIFF") }));
-		vi.stubGlobal("fetch", fetch);
-		expect(new TextDecoder().decode(await googleSpeech("k")!.say("Привіт", "Kore"))).toBe("RIFF");
-		const [url, init] = fetch.mock.calls[0];
-		expect(url).not.toContain("k=");
-		expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("k");
-		expect(JSON.parse(init.body as string)).toMatchObject({ voice: { languageCode: "uk-UA", name: "uk-UA-Chirp3-HD-Kore" }, audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: 48000 } });
-		vi.stubGlobal("fetch", async () => new Response("billing", { status: 403 }));
-		await expect(googleSpeech("k")!.say("a", "Kore")).rejects.toThrow("403: billing");
+describe("ElevenLabs через Cloudflare", () => {
+	it("просить українську й завантажує готовий файл", async () => {
+		const run = vi.fn(async (..._: unknown[]) => ({ state: "Completed", result: { audio: "https://x.y/a.mp3" } }));
+		vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(url === "https://x.y/a.mp3" ? "ID3" : null)));
+		const voices = elevenSpeech({ run } as unknown as Ai);
+		expect(new TextDecoder().decode(await voices.say("Привіт", "v"))).toBe("ID3");
+		expect(run.mock.calls[0]).toEqual(["elevenlabs/eleven-flash-v2-5", { text: "Привіт", voice_id: "v", language_code: "uk", output_format: "mp3_24000_48" }, { gateway: { id: "default" } }]);
+	});
+	it("без аудіо чи з помилкою файлу кидає", async () => {
+		const answer = (value: unknown) => elevenSpeech({ run: async () => value } as unknown as Ai).say("a", "v");
+		await expect(answer({})).rejects.toThrow("немає аудіо");
+		vi.stubGlobal("fetch", async () => new Response("", { status: 404 }));
+		await expect(answer({ audio: "https://x.y/a.mp3" })).rejects.toThrow("404");
 	});
 });
