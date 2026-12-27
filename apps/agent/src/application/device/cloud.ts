@@ -133,8 +133,7 @@ export class CloudDevice implements DevicePort {
 		if (!seen) return undefined;
 		const reply = shown(seen);
 		if (reply.rev !== rev) return "stale";
-		const project = seen.kind === "project" ? (await this.deps.cloud.projects()).find((p) => p.id === seen.id) : undefined;
-		return { title: project?.name ?? seen.info.title, text: reply.text };
+		return { text: reply.text };
 	}
 
 	async deviceReply(deviceId: string): Promise<DeviceReply | undefined> {

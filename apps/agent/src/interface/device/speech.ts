@@ -3,7 +3,7 @@ import { TITLE_MAX, full, speakable } from "../../application/device";
 
 // Настінна панель (vichnyi-myzuka/air) озвучує нові повідомлення агентів:
 //   GET /device/news                                     → перший рядок кількість, далі `id<TAB>rev<TAB>id проєкту<TAB>назва`: останнє повідомлення кожного чату проєкту й гілки
-//   GET /device/sessions/<id>/speech?rev=<rev>&voice=<v> → MP3 24 кГц: назва й початок повідомлення | 409 воно вже інше | 422 читати нічого
+//   GET /device/sessions/<id>/speech?rev=<rev>&voice=<v> → MP3 24 кГц: початок повідомлення | 409 воно вже інше | 422 читати нічого
 //   GET /device/speech?voice=<v>                         → MP3: проба голосу
 // Збій ElevenLabs чи скінчилися кредити Cloudflare — 502.
 export type SpeechAgent = { deviceNews?(): Promise<DeviceNews[]>; deviceSpoken?(id: string, rev: number): Promise<SpokenReply | "stale" | undefined> };
@@ -35,9 +35,8 @@ export async function speech(agent: SpeechAgent, voices: Speech | undefined, par
 		const reply = await agent.deviceSpoken?.(id, Number(rev));
 		if (!reply) return text("unknown session", 404);
 		if (reply === "stale") return text("stale", 409);
-		const body = speakable(reply.text);
-		if (!body) return text("nothing to say", 422);
-		words = `${speakable(reply.title, TITLE_MAX)} ${body}`.trim();
+		words = speakable(reply.text);
+		if (!words) return text("nothing to say", 422);
 	}
 	if (!voices) return text("no speech", 503);
 	try {

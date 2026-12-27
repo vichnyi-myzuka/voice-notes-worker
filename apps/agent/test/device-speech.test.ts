@@ -59,14 +59,14 @@ describe("новини й голос", () => {
 		const call = setup(undefined, { projectPost: async () => Promise.reject(new Error("x")) });
 		expect(await (await call("news")).text()).toBe("0");
 	});
-	it("голос: назва й текст, лише для актуального rev", async () => {
+	it("голос: сам текст без назви чату, лише для актуального rev", async () => {
 		const say = vi.fn(async () => new Uint8Array([1, 2]));
 		const call = setup({ say });
 		const res = await call(`sessions/${a}/speech?rev=5&voice=alex`);
 		expect([res.status, res.headers.get("content-type"), (await res.arrayBuffer()).byteLength]).toEqual([200, "audio/mpeg", 2]);
 		await call(`sessions/${p}/speech?rev=7`);
 		await call("speech?voice=vira");
-		expect(say.mock.calls).toEqual([["Гілка. Готово.", "9Sj8ugvpK1DmcAXyvi3a"], ["Air. Чат.", "X1WtgMmQUBwtiAPn4j1P"], [expect.stringContaining("Привіт"), "nCqaTnIbLdME87OuQaZY"]]);
+		expect(say.mock.calls).toEqual([["Готово.", "9Sj8ugvpK1DmcAXyvi3a"], ["Чат.", "X1WtgMmQUBwtiAPn4j1P"], [expect.stringContaining("Привіт"), "nCqaTnIbLdME87OuQaZY"]]);
 		expect((await call(`sessions/${a}/speech?rev=4`)).status).toBe(409);
 		expect((await call(`sessions/${a}/speech`)).status).toBe(400);
 		expect((await call(`sessions/${a}/speech?rev=5&voice=constructor`)).status).toBe(400);
