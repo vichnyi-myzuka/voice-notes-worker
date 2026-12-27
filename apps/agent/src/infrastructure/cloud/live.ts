@@ -1,7 +1,7 @@
 // Постійне з'єднання настінної панелі (GET /device/live): воркер каже, ЩО змінилося, а сам вміст панель бере звичайними запитами /device/*.
 // Тому журнал тримає не події, а останній номер кожної зміни: після обриву панель називає останній отриманий номер і дістає все пропущене,
 // скільки б разів воно не змінилося.
-export type LiveChange = { type: "session"; id: string } | { type: "calendar" };
+export type LiveChange = { type: "session"; id: string } | { type: "calendar" } | { type: "tasks" };
 
 type Saved = { seq: number; floor: number; changes: Record<string, number> };
 type Storage = { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> };
@@ -12,7 +12,7 @@ const KEPT = 200; // різних змін; старіші за них пане�
 const SOCKETS_MAX = 8;
 
 const keyOf = (c: LiveChange) => (c.type === "session" ? `session:${c.id}` : c.type);
-const changeOf = (key: string): LiveChange => (key.startsWith("session:") ? { type: "session", id: key.slice("session:".length) } : { type: "calendar" });
+const changeOf = (key: string): LiveChange => (key.startsWith("session:") ? { type: "session", id: key.slice("session:".length) } : { type: key as "calendar" | "tasks" });
 const line = (seq: number, change: LiveChange) => JSON.stringify({ seq, ...change });
 
 export class Live {
