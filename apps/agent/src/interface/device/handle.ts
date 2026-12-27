@@ -1,9 +1,10 @@
 import { safeEqual, type Llm } from "@voice-notes/core";
-import type { AnswerOutcome, Calendar, Device, DeviceSession, Sessions } from "../../domain/agent";
+import type { AnswerOutcome, Calendar, Device, DeviceSession, Sessions, Speech } from "../../domain/agent";
 import { FULL_MAX, REPLY_MAX, TITLE_MAX, display, full } from "../../application/device";
 import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, VOICE_HINT, withDeadline } from "../../application/voice";
 import type { DeviceEnv } from "../../env";
 import { handleCalendar } from "./calendar";
+import { news, speech, type SpeechAgent } from "./speech";
 
 // Диктофон (ESP32, vichnyi-myzuka/recorder) дивиться на сесії агента й відповідає голосом. Cloudflare Access він не вміє, тому
 // /device/* стоїть повз Access (як /shortcut, див. docs/adr/0003-webhooks-bypass-access.md), а захист — секрет у заголовку
@@ -24,10 +25,11 @@ import { handleCalendar } from "./calendar";
 //   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 403 це проєкт чи гілка | 404 невідома чи вже видалена
 //   GET  /device/calendar?from=<день>&days=<n>    → події Google Calendar власника, JSON для настінної панелі (./calendar)
 //   GET|POST /device/calendar/event?id=<id>       → деталі однієї події та її зміна (./calendar)
+//   GET  /device/news, /device/speech, /device/sessions/<id>/speech → нові повідомлення агентів голосом настінної панелі (./speech)
 export const DEVICE_PATH = "/device";
 
 // Диктофону доступне й видалення сесії: те саме Sessions.remove, що в /delete, веб-інтерфейсі й кнопках.
-type DeviceAgent = Device & Pick<Sessions, "remove"> & { deviceProjects?(): Promise<DeviceSession[]>; deviceThreads?(project: string): Promise<DeviceSession[] | undefined>; deviceAnswer?(id: string, allow: boolean, basedOn: number): Promise<AnswerOutcome>; deviceChoose?(id: string, option: number, basedOn: number): Promise<AnswerOutcome> };
+type DeviceAgent = Device & Pick<Sessions, "remove"> & SpeechAgent & { deviceProjects?(): Promise<DeviceSession[]>; deviceThreads?(project: string): Promise<DeviceSession[] | undefined>; deviceAnswer?(id: string, allow: boolean, basedOn: number): Promise<AnswerOutcome>; deviceChoose?(id: string, option: number, basedOn: number): Promise<AnswerOutcome> };
 
 const ID = /^[a-z0-9-]{8,64}$/;
 const TYPED_MAX = 2000;
@@ -35,12 +37,14 @@ const U32 = /^\d{1,10}$/;
 
 const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 
-export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, calendar }: { agent: DeviceAgent; llm: Llm; calendar?: Calendar }): Promise<Response> {
+export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, calendar, voices }: { agent: DeviceAgent; llm: Llm; calendar?: Calendar; voices?: Speech }): Promise<Response> {
 	if (!env.DEVICE_SECRET) return text("DEVICE_SECRET is not configured", 503);
 	if (!(await safeEqual(req.headers.get("x-secret") ?? "", env.DEVICE_SECRET))) return text("forbidden", 403);
 
 	const url = new URL(req.url);
 	if (calendar && (url.pathname === `${DEVICE_PATH}/calendar` || url.pathname === `${DEVICE_PATH}/calendar/event`)) return handleCalendar(req, url, calendar);
+	if (url.pathname === `${DEVICE_PATH}/news`) return req.method === "GET" ? news(agent) : text("method not allowed", 405);
+	if (url.pathname === `${DEVICE_PATH}/speech`) return req.method === "GET" ? speech(agent, voices, url.searchParams) : text("method not allowed", 405);
 	if (url.pathname === `${DEVICE_PATH}/sessions`) {
 		if (req.method !== "GET") return text("method not allowed", 405);
 		return text(listing(await agent.deviceSessions()));
@@ -56,10 +60,11 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, c
 		return threads ? text(listing(threads)) : text("unknown project", 404);
 	}
 
-	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply|\/media|\/allow|\/deny|\/choose)?$/);
+	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply|\/media|\/speech|\/allow|\/deny|\/choose)?$/);
 	if (!route || !ID.test(route[1])) return text("not found", 404);
 	const [, id, sub] = route;
 	if (sub === "/media") return req.method === "GET" ? media(agent, id) : text("method not allowed", 405);
+	if (sub === "/speech") return req.method === "GET" ? speech(agent, voices, url.searchParams, id) : text("method not allowed", 405);
 	if (sub === "/allow" || sub === "/deny") return req.method === "POST" ? decide(agent, id, sub === "/allow", url.searchParams.get("based_on")) : text("method not allowed", 405);
 	if (sub === "/choose") return req.method === "POST" ? choose(agent, id, url.searchParams) : text("method not allowed", 405);
 	if (!sub) {

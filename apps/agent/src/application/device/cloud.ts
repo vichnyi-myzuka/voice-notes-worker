@@ -2,7 +2,7 @@ import { extractImages } from "../progress";
 import { toMedia } from "./media";
 import { DEVICE_SESSIONS_MAX } from "./device";
 import { display } from "./oled";
-import type { AnswerOutcome, CloudAsk, CloudSessionInfo, CloudSessions, CloudThread, Device as DevicePort, DeviceReply, DeviceSession, ReplyOutcome } from "../../domain/agent";
+import type { AnswerOutcome, CloudAsk, CloudSessionInfo, CloudSessions, CloudThread, Device as DevicePort, DeviceNews, DeviceReply, DeviceSession, ReplyOutcome, SpokenReply } from "../../domain/agent";
 
 // Диктофон дивиться на хмарні сесії Claude: список, стан, відповідь і rev беруться з самого Claude, воркер нічого не зберігає.
 // Картинка — перше https-зображення у відповіді, інакше остання, яку сесія надіслала сама (/device/cloud/media, interface/cloud/media.ts).
@@ -105,6 +105,36 @@ export class CloudDevice implements DevicePort {
 		if (thread) return { id, info: thread, last: thread.post, kind: "thread" };
 		const [info, last] = await Promise.all([this.deps.cloud.info(id), (project ? this.deps.cloud.projectPost(id) : this.deps.cloud.lastReply(id)).catch(() => undefined)]);
 		return info && { id, info, last, ...(project && { kind: "project" as const }) };
+	}
+
+	// Останнє повідомлення (чи питання) кожного чату проєкту й гілки: панель сама вирішує, що з цього нове. Проєкт, якого Claude не
+	// віддав, пропускаємо до наступного разу.
+	async deviceNews(): Promise<DeviceNews[]> {
+		const { cloud } = this.deps;
+		const lists = await Promise.all(
+			(await cloud.projects()).map(async ({ id, name }): Promise<DeviceNews[]> => {
+				const project = toDeviceId(id);
+				try {
+					const [info, last, threads] = await Promise.all([cloud.info(id), cloud.projectPost(id), cloud.threads(id, true)]);
+					const chat = info ? [{ id: project, rev: shown({ id, info, last }).rev, project, title: name }] : [];
+					return [...chat, ...threads.map((t) => ({ id: toDeviceId(t.id), rev: shown({ id: t.id, info: t, last: t.post }).rev, project, title: t.title }))];
+				} catch (err) {
+					console.error(`device news ${id}:`, err);
+					return [];
+				}
+			}),
+		);
+		return lists.flat().filter((n) => n.rev > 0);
+	}
+
+	// Що прочитати вголос; "stale" — у сесії вже інше повідомлення
+	async deviceSpoken(deviceId: string, rev: number): Promise<SpokenReply | "stale" | undefined> {
+		const seen = await this.look(deviceId);
+		if (!seen) return undefined;
+		const reply = shown(seen);
+		if (reply.rev !== rev) return "stale";
+		const project = seen.kind === "project" ? (await this.deps.cloud.projects()).find((p) => p.id === seen.id) : undefined;
+		return { title: project?.name ?? seen.info.title, text: reply.text };
 	}
 
 	async deviceReply(deviceId: string): Promise<DeviceReply | undefined> {

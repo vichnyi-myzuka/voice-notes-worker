@@ -51,6 +51,11 @@ export interface ChatEnv {
 // Диктофон: те, що потрібно /device/*
 export type DeviceEnv = Pick<ChatEnv, "DEVICE_SECRET">;
 
+// Голос настінної панелі: ключ API Google Cloud, обмежений Cloud Text-to-Speech
+export interface SpeechEnv {
+	GOOGLE_TTS_KEY?: string;
+}
+
 // GitHub: токен для git у контейнері й API воркера, вебхук (/github): секрет підпису і токен для схвалення деплоїв з Telegram
 // (Actions: read/write, лише у воркері, у контейнер не йде)
 export interface GithubEnv {
@@ -106,7 +111,7 @@ export interface CloudEnv {
 	CLOUD_HOOK_SECRET?: string;
 }
 
-export interface Env extends AccessEnv, ContainerEnv, ChatEnv, GithubEnv, PublishEnv, McpEnv, FirmwareEnv, CloudEnv {
+export interface Env extends AccessEnv, ContainerEnv, ChatEnv, GithubEnv, PublishEnv, McpEnv, FirmwareEnv, CloudEnv, SpeechEnv {
 	AGENT_SESSION: DurableObjectNamespace<AgentSession>;
 	CLOUD_LOG: DurableObjectNamespace<CloudLog>; // спайк хмарних сесій: журнал запусків і хуків
 }
