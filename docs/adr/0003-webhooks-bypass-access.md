@@ -8,4 +8,5 @@
 - Shortcut (`/shortcut`): секрет у заголовку `x-secret` (`SHORTCUT_SECRET`, `safeEqual`); сесія створюється лише в чаті власника `TG_OWNER_ID`.
 - Диктофон (`/device/*`): секрет у заголовку `x-secret` (`DEVICE_SECRET`, `safeEqual`; без секрету воркер відповідає `503`); йому доступні лише список сесій, остання відповідь агента, голосова відповідь у сесію й видалення сесії.
 - Сповіщення Google Calendar (`/device/calendar/changed`): токен каналу в `x-goog-channel-token` (`safeEqual`, випадковий, лежить у DO `CloudLog`); тіла нема, єдина дія — сигнал настінній панелі перечитати календар.
+- Todoist (`/device/todoist/changed`): підпис `X-Todoist-Hmac-SHA256` (HMAC-SHA256 за `TODOIST_CLIENT_SECRET`); єдина дія — сигнал настінній панелі перечитати задачі, вміст події відкидається.
 - Обидва вебхуки одразу відповідають `200`, а робота йде у фоні (`waitUntil`).

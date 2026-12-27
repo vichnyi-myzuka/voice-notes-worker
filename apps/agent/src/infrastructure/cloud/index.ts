@@ -4,7 +4,7 @@ import type { ChatEnv, McpEnv } from "../../env";
 import type { OAuthToken } from "@voice-notes/oauth";
 import type { Calendar, CalendarChange, CalendarDetails, CalendarEvent, CalendarRefusal, CloudSessions, CloudThread } from "../../domain/agent";
 import { type Watch, calendarEvent, calendarEvents, changeCalendarEvent, watchCalendars, watchDue } from "../calendar";
-import { CALENDAR_EVENTS_SCOPE, CALENDAR_PANEL_SCOPE, CLOUD_SILPO_PATH, calendarLogin, silpoLogin } from "../logins";
+import { CALENDAR_EVENTS_SCOPE, CALENDAR_PANEL_SCOPE, CLOUD_SILPO_PATH, calendarLogin, silpoLogin, todoistLogin } from "../logins";
 import { SessionImages } from "./images";
 import { Live, type LiveChange } from "./live";
 import { voiceMessage } from "./projects";
@@ -75,10 +75,16 @@ export interface CloudCalendar {
 	calendarCallback(code: string, state: string): Promise<boolean>;
 }
 
+// Вхід у Todoist (сторінка /todoist/login)
+export interface CloudTodoist {
+	todoistLoginUrl(origin: string): Promise<string>;
+	todoistCallback(code: string, state: string): Promise<boolean>;
+}
+
 const MAX_EVENTS = 50;
 const KEY = "events";
 
-export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_BOT_TOKEN" | "TG_OWNER_ID"> & Pick<McpEnv, "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET">> implements CloudLogStore, CloudAccountApi, CloudSilpo, CloudCalendar {
+export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_BOT_TOKEN" | "TG_OWNER_ID"> & Pick<McpEnv, "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "TODOIST_CLIENT_ID" | "TODOIST_CLIENT_SECRET">> implements CloudLogStore, CloudAccountApi, CloudSilpo, CloudCalendar, CloudTodoist {
 	#account = new ClaudeAccount({
 		get: (k) => this.ctx.storage.get(`account:${k}`),
 		put: (k, v) => this.ctx.storage.put(`account:${k}`, v),
@@ -89,6 +95,7 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	#silpo = silpoLogin(this.ctx.storage, `${CLOUD_SILPO_PATH}callback`);
 	#silpoFresh?: Promise<string | undefined>;
 	#calendar = calendarLogin(this.ctx.storage, { id: this.env.GOOGLE_CLIENT_ID, secret: this.env.GOOGLE_CLIENT_SECRET }, CALENDAR_PANEL_SCOPE);
+	#todoist = todoistLogin(this.ctx.storage, { id: this.env.TODOIST_CLIENT_ID, secret: this.env.TODOIST_CLIENT_SECRET });
 
 	#live = new Live(this.ctx.storage, this.ctx);
 
@@ -239,6 +246,13 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 		return this.#silpoFresh;
 	}
 
+	todoistLoginUrl(origin: string) {
+		return this.#todoist.loginUrl(origin);
+	}
+	todoistCallback(code: string, state: string) {
+		return this.#todoist.callback(code, state);
+	}
+
 	calendarLoginUrl(origin: string) {
 		return this.#calendar.loginUrl(origin);
 	}
@@ -368,7 +382,7 @@ export function cloudCalendar(ns: DurableObjectNamespace<CloudLog>, notify?: str
 	};
 }
 
-export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & CloudAccountApi & CloudSilpo & CloudCalendar {
+export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & CloudAccountApi & CloudSilpo & CloudCalendar & CloudTodoist {
 	const stub = ns.get(ns.idFromName("cloud"));
 	return {
 		add: (e) => stub.add(e),
@@ -391,6 +405,8 @@ export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & 
 		silpoLoginUrl: (origin) => stub.silpoLoginUrl(origin),
 		silpoCallback: (code, state) => stub.silpoCallback(code, state),
 		silpoToken: () => stub.silpoToken(),
+		todoistLoginUrl: (origin) => stub.todoistLoginUrl(origin),
+		todoistCallback: (code, state) => stub.todoistCallback(code, state),
 		calendarLoginUrl: (origin) => stub.calendarLoginUrl(origin),
 		calendarCallback: (code, state) => stub.calendarCallback(code, state),
 	};
