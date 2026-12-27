@@ -10,9 +10,13 @@ type Block = { type?: string; text?: string; name?: string; input?: Record<strin
 
 // key — id повідомлення в проєкті: воно може прийти кілька разів, зокрема виправлене
 export type SavedMessage = ChatMessage & { key?: string };
-// Непрочитане між сторінками: старіше за подію before (її uuid) і новіше за номер until
+// Сторінка подій; older — параметр запиту за старішою, якщо вона є
+export type Page<E = ChatEvent> = { events: E[]; older?: string };
+// Непрочитане між сторінками: старіша сторінка before (Page.older) і номер until, до якого все вже прочитано
 export type Gap = { before: string; until: number; pages: number };
-export type History = { seq: number; messages: SavedMessage[]; gap?: Gap };
+// v — версія дочитування: історію без неї збережено, коли старіші сторінки не читалися, тож її дочитуємо спочатку
+const VERSION = 2;
+export type History = { v?: number; seq: number; messages: SavedMessage[]; gap?: Gap };
 
 export const KEPT = 80;
 // Значення в сховищі DO — до 2 МБ, відповідь панелі — до 256 КБ (кирилиця займає 2 байти)
@@ -96,30 +100,29 @@ function merge(saved: SavedMessage[], found: SavedMessage[]): SavedMessage[] {
 const oldest = (events: ChatEvent[]) => events.reduce((a, b) => (seqOf(b) < seqOf(a) ? b : a));
 
 // Додає найновішу сторінку подій; якщо вона не дотягується до вже прочитаного, позначає прогалину
-export function addRecent(saved: History | undefined, events: ChatEvent[], project: boolean): History {
-	if (!events.length) return saved ?? { seq: 0, messages: [] };
+export function addRecent(old: History | undefined, { events, older }: Page, project: boolean): History {
+	const saved = old && (old.v === VERSION ? old : { seq: 0, messages: old.messages });
+	if (!events.length) return saved ? { v: VERSION, ...saved } : { v: VERSION, seq: 0, messages: [] };
 	const first = oldest(events);
 	const until = saved?.seq ?? 0;
-	const before = first.payload?.uuid;
 	const reaches = seqOf(first) <= until + 1;
-	const gap = reaches ? saved?.gap : before ? { before, until: saved?.gap?.until ?? until, pages: 0 } : undefined;
-	return { seq: Math.max(until, ...events.map(seqOf)), messages: merge(saved?.messages ?? [], chatMessages(events, project)), ...(gap && { gap }) };
+	const gap = reaches ? saved?.gap : older ? { before: older, until: saved?.gap?.until ?? until, pages: 0 } : undefined;
+	return { v: VERSION, seq: Math.max(until, ...events.map(seqOf)), messages: merge(saved?.messages ?? [], chatMessages(events, project)), ...(gap && { gap }) };
 }
 
 // Додає старішу сторінку, прочитану від history.gap. Порожня чи не старіша сторінка, ліміт сторінок або повна історія закривають прогалину.
-export function addOlder(history: History, events: ChatEvent[], project: boolean, newest: number): { history: History; oldest: number } {
+export function addOlder(history: History, { events, older: next }: Page, project: boolean, newest: number): { history: History; oldest: number } {
 	const { gap, ...rest } = history;
 	const older = events.filter((e) => seqOf(e) < newest);
 	if (!gap || !older.length) return { history: rest, oldest: newest };
 	const first = oldest(older);
 	const messages = merge(history.messages, chatMessages(older, project));
 	const pages = gap.pages + 1;
-	const before = first.payload?.uuid;
-	const more = before && seqOf(first) > gap.until + 1 && pages < GAP_PAGES && messages.length < KEPT;
-	return { history: { ...rest, messages, ...(more && { gap: { before, until: gap.until, pages } }) }, oldest: seqOf(first) };
+	const more = next && seqOf(first) > gap.until + 1 && pages < GAP_PAGES && messages.length < KEPT;
+	return { history: { ...rest, messages, ...(more && { gap: { before: next, until: gap.until, pages } }) }, oldest: seqOf(first) };
 }
 
 // Чат перейшов на нову сесію, де номери подій починаються спочатку: попередні повідомлення лишаються перед ними
 export function carried(old: History): History {
-	return { seq: 0, messages: old.messages.map((m) => ({ ...m, n: m.n - old.seq - 1 })) };
+	return { ...(old.v && { v: old.v }), seq: 0, messages: old.messages.map((m) => ({ ...m, n: m.n - old.seq - 1 })) };
 }
