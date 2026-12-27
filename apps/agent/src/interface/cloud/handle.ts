@@ -1,8 +1,8 @@
 import { safeEqual, verifyAccess } from "@voice-notes/core";
 import { toDeviceId } from "../../application/device";
 import type { AccessEnv, CloudEnv } from "../../env";
-import type { CloudAccountApi, CloudCalendar, CloudEvent, CloudLive, CloudLogStore, CloudSilpo, NewSessionInput } from "../../infrastructure/cloud";
-import { CALENDAR_LOGIN_PATH, CLOUD_SILPO_PATH } from "../../infrastructure/logins";
+import type { CloudAccountApi, CloudCalendar, CloudEvent, CloudLive, CloudLogStore, CloudSilpo, CloudTodoist, NewSessionInput } from "../../infrastructure/cloud";
+import { CALENDAR_LOGIN_PATH, CLOUD_SILPO_PATH, TODOIST_LOGIN_PATH } from "../../infrastructure/logins";
 import { handleProjects } from "./projects";
 
 // СПАЙК: хмарні сесії Claude (маршрути claude.ai, див. docs/cloud-sessions.md). Воркер запускає сесію через API-тригер маршруту,
@@ -100,6 +100,7 @@ async function handleAccount(req: Request, url: URL, account: CloudAccountApi, l
 // Входи власника в сервіси (за Access): GET <path>login → сторінка сервісу → GET <path>callback.
 //   /api/cloud/silpo/  Сільпо для хмарних сесій
 //   /calendar/         Google Calendar для настінної панелі (/device/calendar)
+//   /todoist/          Todoist: вмикає сповіщення про задачі для настінної панелі (/device/todoist/changed)
 type Login = { path: string; title: string; connected: string; url: (origin: string) => Promise<string>; callback: (code: string, state: string) => Promise<boolean> };
 
 const silpoPages = (silpo: CloudSilpo): Login => ({
@@ -116,6 +117,14 @@ const calendarPages = (calendar: CloudCalendar): Login => ({
 	connected: "Календар підключено до настінної панелі.",
 	url: (origin) => calendar.calendarLoginUrl(origin),
 	callback: (code, state) => calendar.calendarCallback(code, state),
+});
+
+const todoistPages = (todoist: CloudTodoist): Login => ({
+	path: TODOIST_LOGIN_PATH,
+	title: "Todoist",
+	connected: "Сповіщення Todoist для настінної панелі ввімкнено.",
+	url: (origin) => todoist.todoistLoginUrl(origin),
+	callback: (code, state) => todoist.todoistCallback(code, state),
 });
 
 async function handleLogin(url: URL, login: Login): Promise<Response | null> {
@@ -147,7 +156,7 @@ function loginPage(authorizeUrl: string): Response {
 
 const escapeAttr = (s: string) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
-export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: CloudLogStore, account?: CloudAccountApi, silpo?: CloudSilpo, calendar?: CloudCalendar, live?: Pick<CloudLive, "tell">): Promise<Response> {
+export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: CloudLogStore, account?: CloudAccountApi, silpo?: CloudSilpo, calendar?: CloudCalendar, live?: Pick<CloudLive, "tell">, todoist?: CloudTodoist): Promise<Response> {
 	const url = new URL(req.url);
 
 	if (url.pathname === CLOUD_HOOK_PATH) {
@@ -201,7 +210,7 @@ export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: 
 
 	if (url.pathname === `${CLOUD_API_PATH}events` && req.method === "GET") return json({ events: await log.list() });
 
-	const login = [silpo && silpoPages(silpo), calendar && calendarPages(calendar)].find((l) => l && url.pathname.startsWith(l.path));
+	const login = [silpo && silpoPages(silpo), calendar && calendarPages(calendar), todoist && todoistPages(todoist)].find((l) => l && url.pathname.startsWith(l.path));
 	if (login && req.method === "GET") {
 		const res = await handleLogin(url, login);
 		if (res) return res;

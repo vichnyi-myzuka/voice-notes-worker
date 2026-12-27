@@ -49,7 +49,7 @@ export interface ChatEnv {
 }
 
 // Диктофон: те, що потрібно /device/*
-export type DeviceEnv = Pick<ChatEnv, "DEVICE_SECRET">;
+export type DeviceEnv = Pick<ChatEnv, "DEVICE_SECRET"> & Pick<McpEnv, "TODOIST_CLIENT_SECRET">;
 
 // GitHub: токен для git у контейнері й API воркера, вебхук (/github): секрет підпису і токен для схвалення деплоїв з Telegram
 // (Actions: read/write, лише у воркері, у контейнер не йде)
@@ -86,6 +86,10 @@ export interface McpEnv {
 	// для входу в Google Calendar (/calendar/login). Без них Календар не підключається, ні до сесій, ні до настінної панелі. У контейнер не йдуть: туди потрапляє лише короткий access-токен.
 	GOOGLE_CLIENT_ID?: string;
 	GOOGLE_CLIENT_SECRET?: string;
+	// Застосунок у Todoist App Management Console (redirect `https://<агент>/todoist/callback`, вебхук `https://<агент>/device/todoist/changed`):
+	// миттєві сповіщення про задачі для настінної панелі. Секретом підписано вебхуки.
+	TODOIST_CLIENT_ID?: string;
+	TODOIST_CLIENT_SECRET?: string;
 }
 
 // Збирач прошивки диктофона (vichnyi-myzuka/recorder, див. infrastructure/firmware): окремий контейнер з тулчейном ESP.

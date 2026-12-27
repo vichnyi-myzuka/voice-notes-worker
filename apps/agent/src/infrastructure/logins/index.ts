@@ -60,6 +60,19 @@ export const CALENDAR_LOGIN_PATH = "/calendar/";
 export const CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
 export const CALENDAR_PANEL_SCOPE = `https://www.googleapis.com/auth/calendar.readonly ${CALENDAR_EVENTS_SCOPE}`;
 
+// Вхід власника в Todoist: вебхуки застосунку Todoist починає слати лише після нього. Сам токен (лише читання) воркеру не потрібен.
+export const TODOIST_LOGIN_PATH = "/todoist/";
+export const todoistLogin = (storage: ConstructorParameters<typeof OAuthLogin>[0], client: { id?: string; secret?: string }) =>
+	new OAuthLogin(storage, {
+		name: "todoist",
+		key: "todoist",
+		authUrl: "https://app.todoist.com/oauth/authorize",
+		tokenUrl: "https://api.todoist.com/oauth/access_token",
+		callbackPath: `${TODOIST_LOGIN_PATH}callback`,
+		scope: "data:read",
+		client,
+	});
+
 // Входи всіх OAuth-сервісів реєстру (Sure входу не має). Сторінка /<сервіс>/login і /<сервіс>/callback однакова для всіх.
 export const mcpLogins = (storage: ConstructorParameters<typeof OAuthLogin>[0], google: GoogleClient): Record<OAuthMcpName, OAuthLogin> => ({
 	silpo: silpoLogin(storage),
