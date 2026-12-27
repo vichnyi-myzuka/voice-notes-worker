@@ -14,8 +14,8 @@ export type SavedMessage = ChatMessage & { key?: string };
 export type Page<E = ChatEvent> = { events: E[]; older?: string };
 // Непрочитане між сторінками: старіша сторінка before (Page.older) і номер until, до якого все вже прочитано
 export type Gap = { before: string; until: number; pages: number };
-// v — версія дочитування: історію без неї збережено, коли старіші сторінки не читалися, тож її дочитуємо спочатку
-const VERSION = 2;
+// v — версія розбору: збережене старішою версією має пропуски, тож дочитується спочатку
+const VERSION = 3;
 export type History = { v?: number; seq: number; messages: SavedMessage[]; gap?: Gap };
 
 export const KEPT = 80;
@@ -40,7 +40,7 @@ const NOTE = /\n\n\((Це голосове повідомлення власни
 // Не людина: службові тексти, що приходять як репліка користувача
 const SERVICE = /^(?:<(?:wake|relay|system-|cross-session|command-|local-command|task-|coordinator|bash-)|\[Request interrupted|A message from this project)/;
 
-const attr = (attrs: string, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(attrs)?.[1];
+const attr = (attrs: string, name: string) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attrs)?.[1];
 
 function mine(e: ChatEvent, project: boolean): SavedMessage[] {
 	const p = e.payload!;
@@ -101,7 +101,7 @@ const oldest = (events: ChatEvent[]) => events.reduce((a, b) => (seqOf(b) < seqO
 
 // Додає найновішу сторінку подій; якщо вона не дотягується до вже прочитаного, позначає прогалину
 export function addRecent(old: History | undefined, { events, older }: Page, project: boolean): History {
-	const saved = old && (old.v === VERSION ? old : { seq: 0, messages: old.messages });
+	const saved = old && (old.v === VERSION ? old : { seq: 0, messages: old.messages.filter((m) => !m.key?.startsWith("user_")) }); // до версії 3 ключем був id автора
 	if (!events.length) return saved ? { v: VERSION, ...saved } : { v: VERSION, seq: 0, messages: [] };
 	const first = oldest(events);
 	const until = saved?.seq ?? 0;

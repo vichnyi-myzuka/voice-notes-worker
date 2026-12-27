@@ -17,7 +17,7 @@ const user = (n: number, content: unknown, more = {}) => event(n, "user", conten
 const says = (n: number, text: string) => event(n, "assistant", [{ type: "text", text }]);
 const posts = (n: number, text: string) => event(n, "assistant", [{ type: "tool_use", id: `t${n}`, name: "mcp__hearthbot__post_message", input: { text } }]);
 const wake = (n: number, body: string, trust = "principal", id = `cmsg_${n}`) =>
-	user(n, `<wake reason="mention" current-time="${T(n)}"><project id="chan_1"><thread ts="cmsg_t"><message trigger="true" from="human" trust="${trust}" author="Я" id="${id}" sent-at="${T(n)}">${body}</message></thread></project><system-note>службове</system-note></wake>`);
+	user(n, `<wake reason="mention" current-time="${T(n)}"><project id="chan_1"><thread ts="cmsg_t"><message trigger="true" from="human" trust="${trust}" author="Я" author-id="user_1" id="${id}" sent-at="${T(n)}">${body}</message></thread></project><system-note>службове</system-note></wake>`);
 const page = (events: ChatEvent[]) => ({ events, ...(events[0] && Number(events[0].sequence_num) > 1 && { older: `before=${events[0].sequence_num}` }) });
 const texts = (events: ChatEvent[], project: boolean) => chatMessages(events, project).map((m) => `${m.me ? "я" : "він"}: ${m.text}`);
 
@@ -94,6 +94,14 @@ describe("історія: зберігання", () => {
 		const long = addRecent(undefined, page(Array.from({ length: 20 }, (_, i) => says(i + 1, "ї".repeat(9000)))), false);
 		expect(long.messages).toHaveLength(7);
 		expect(long.messages[0].text).toHaveLength(8001);
+	});
+
+	it("різні повідомлення власника не зливаються, а злите раніше відкидається", () => {
+		const chosen = wake(3, "Chose &#34;Так&#34; on the decision card asking &#34;Робити?&#34;").payload!.message!.content as string;
+		const events = [wake(1, "раз"), wake(2, "два"), user(3, chosen.replace(/ id="cmsg_3"/, "")), wake(4, "три")];
+		expect(addRecent(undefined, page(events), true).messages.map((m) => [m.n, m.text])).toEqual([[1, "раз"], [2, "два"], [3, "Так"], [4, "три"]]);
+		const merged = { v: 2, seq: 4, messages: [{ n: 1, at: 1, me: true as const, text: "три", key: "user_1" }] };
+		expect(addRecent(merged, page(events), true).messages.map((m) => m.text)).toEqual(["раз", "два", "Так", "три"]);
 	});
 
 	it("збережене до дочитування дочитується спочатку", () => {
