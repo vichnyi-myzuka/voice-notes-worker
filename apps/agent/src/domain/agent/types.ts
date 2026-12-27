@@ -170,7 +170,7 @@ export type Device = {
 };
 
 // Календар власника для настінної панелі. start і end — київський час `2026-12-27T14:30` або день `2026-12-27` для події на весь день
-// (end тоді — наступний день після останнього). color — колір календаря `#rrggbb`.
+// (end тоді — наступний день після останнього). color — колір події, а без власного колір календаря, `#rrggbb`.
 export type CalendarEvent = { title: string; start: string; end: string; place?: string; color?: string };
 export type Calendar = {
 	// Події, що зачіпають days днів від from (`YYYY-MM-DD`); undefined — входу в Google немає.

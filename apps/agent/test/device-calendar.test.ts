@@ -57,6 +57,25 @@ describe("події Google Calendar", () => {
 		expect(calls.some((u) => u.pathname.includes("off") || u.pathname.includes("hid"))).toBe(false);
 	});
 
+	it("колір: мітка події, її власний колір, а без них колір календаря, у сучасних відтінках Google", async () => {
+		const hour = at("2026-12-27T10:00:00Z", "2026-12-27T11:00:00Z");
+		const items = [{ colorId: "11", ...hour }, { eventLabelId: "l1", colorId: "11", ...hour }, { eventLabelId: "нема", ...hour }, hour];
+		const calls = fakeGoogle({
+			[LIST]: () => ({ items: [{ id: "a", selected: true, backgroundColor: "#9FE1E7" }, { id: "b", selected: true, backgroundColor: "#123456" }] }),
+			"/calendars/a/events": () => ({ items }),
+			"/calendars/a": () => ({ labelProperties: { eventLabels: [{ id: "l1", backgroundColor: "#abcdef", name: "Робота" }] } }),
+			"/calendars/b/events": () => ({ items: [hour] }),
+		});
+		expect((await calendarEvents("tok", "2026-12-27", 1)).map((e) => e.color)).toEqual(["#d50000", "#abcdef", "#039be5", "#039be5", "#123456"]);
+		expect(calls.some((u) => u.pathname.endsWith("/calendars/b"))).toBe(false); // міток немає — зайвого запиту немає
+	});
+
+	it("мітки не прочитались — події лишаються", async () => {
+		fakeGoogle({ [LIST]: () => ({ items: [{ id: "a", selected: true, backgroundColor: "#9fe1e7" }] }), "/calendars/a/events": () => ({ items: [{ eventLabelId: "l1", ...at("2026-12-27T10:00:00Z", "2026-12-27T11:00:00Z") }] }) });
+		vi.spyOn(console, "error").mockImplementationOnce(() => {});
+		expect((await calendarEvents("tok", "2026-12-27", 1))[0].color).toBe("#039be5");
+	});
+
 	it("літній час: Київ на три години попереду", async () => {
 		fakeGoogle({ [LIST]: () => ({ items: [{ id: "a", selected: true }] }), "/calendars/a/events": () => ({ items: [{ summary: "Біг", ...at("2026-07-01T04:00:00Z", "2026-07-01T05:00:00Z") }] }) });
 		expect((await calendarEvents("tok", "2026-07-01", 1))[0].start).toBe("2026-07-01T07:00");

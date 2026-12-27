@@ -1,6 +1,7 @@
 // Події Google Calendar власника для настінної панелі (GET /device/calendar), лише читання: усі календарі, показані в Google Calendar.
 // Токен дає вхід calendarLogin (../logins), який тримає Durable Object CloudLog.
 import type { CalendarEvent } from "../../domain/agent";
+import { type Colored, eventColor } from "./colors";
 
 const API = "https://www.googleapis.com/calendar/v3";
 export const CALENDAR_TIME_ZONE = "Europe/Kyiv";
@@ -10,7 +11,7 @@ const HOUR = 3_600_000;
 
 type Listed = { id: string; backgroundColor?: string; selected?: boolean; hidden?: boolean };
 type Moment = { date?: string; dateTime?: string };
-type Raw = {
+type Raw = Colored & {
 	summary?: string;
 	location?: string;
 	status?: string;
@@ -26,13 +27,17 @@ export class CalendarError extends Error {
 	}
 }
 
+async function get<T>(token: string, path: string, params: Record<string, string> = {}): Promise<T> {
+	const res = await fetch(`${API}${path}?${new URLSearchParams(params)}`, { headers: { authorization: `Bearer ${token}` } });
+	if (!res.ok) throw new CalendarError(res.status);
+	return res.json<T>();
+}
+
 async function pages<T>(token: string, path: string, params: Record<string, string>): Promise<T[]> {
 	const items: T[] = [];
 	let pageToken: string | undefined;
 	for (let n = 0; n < PAGES_MAX; n++) {
-		const res = await fetch(`${API}${path}?${new URLSearchParams({ ...params, maxResults: "250", ...(pageToken && { pageToken }) })}`, { headers: { authorization: `Bearer ${token}` } });
-		if (!res.ok) throw new CalendarError(res.status);
-		const page = await res.json<{ items?: T[]; nextPageToken?: string }>();
+		const page = await get<{ items?: T[]; nextPageToken?: string }>(token, path, { ...params, maxResults: "250", ...(pageToken && { pageToken }) });
 		items.push(...(page.items ?? []));
 		pageToken = page.nextPageToken;
 		if (!pageToken) break;
@@ -54,6 +59,17 @@ function toEvent(raw: Raw, color?: string): CalendarEvent | undefined {
 	return { title: short(raw.summary ?? "") || "Без назви", start, end, ...(place && { place }), ...(color && { color }) };
 }
 
+// Мітки календаря (id → колір). Без них події лишаються зі своїм кольором, тож збій тут не ховає подій.
+async function calendarLabels(token: string, id: string): Promise<Map<string, string>> {
+	try {
+		const { labelProperties } = await get<{ labelProperties?: { eventLabels?: { id: string; backgroundColor?: string }[] } }>(token, `/calendars/${encodeURIComponent(id)}`);
+		return new Map((labelProperties?.eventLabels ?? []).flatMap((l) => (l.backgroundColor ? [[l.id, l.backgroundColor] as const] : [])));
+	} catch (err) {
+		console.error("calendar labels skipped:", err);
+		return new Map();
+	}
+}
+
 export const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 24 * HOUR).toISOString().slice(0, 10);
 
 // Події, що зачіпають days днів від from (київські дні; та, що скінчилась рівно опівночі, — ні), за часом початку; на весь день — перед рештою того ж дня.
@@ -66,7 +82,8 @@ export async function calendarEvents(token: string, from: string, days: number):
 		calendars.map(async (c) => {
 			try {
 				const raw = await pages<Raw>(token, `/calendars/${encodeURIComponent(c.id)}/events`, { ...range, singleEvents: "true", orderBy: "startTime", timeZone: CALENDAR_TIME_ZONE });
-				return raw.flatMap((e) => toEvent(e, c.backgroundColor) ?? []);
+				const labels = raw.some((e) => e.eventLabelId) ? await calendarLabels(token, c.id) : new Map<string, string>();
+				return raw.flatMap((e) => toEvent(e, eventColor(e, c.backgroundColor, labels)) ?? []);
 			} catch (err) {
 				// Чужий календар, доступ до якого забрали, не має ховати решту; будь-який інший збій — помилка всього запиту
 				if (!(err instanceof CalendarError) || err.status !== 404) throw err;
