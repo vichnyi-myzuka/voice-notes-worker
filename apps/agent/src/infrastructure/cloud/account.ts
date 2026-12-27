@@ -1,7 +1,8 @@
 // СПАЙК (docs/cloud-sessions.md, «Звичайні сесії через HTTP API»): власний вхід воркера в claude.ai і виклики недокументованого
 // API хмарних сесій, яким користується CLI `claude`. Формати записано з трафіку й коду CLI 2.1.318: можуть змінитися без попередження.
 // Токени живуть лише в сховищі Durable Object і назовні (у відповіді API воркера) не віддаються.
-import type { AgentStatus, CloudAsk } from "../../domain/agent";
+import type { AgentStatus, ChatMessage, CloudAsk } from "../../domain/agent";
+import { addOlder, addRecent, carried, type ChatEvent, type History } from "./history";
 import { coordinatorId, lastPost, projectName, type ProjectEvent, type ProjectPost } from "./projects";
 import { advance, cardMessage, cardNote, cardRequestId, newest, threadIds, threadNotes, type Mark, type ThreadLog, type ThreadNotes } from "./threads";
 
@@ -41,6 +42,8 @@ export class ClaudeAccount {
 	#refreshing: Promise<Tokens> | undefined;
 	#threads = new Map<string, { at: number; threads: ThreadState[]; loading?: Promise<ThreadState[]> }>();
 	#rechecked = new Map<string, number>();
+	#filling = new Map<string, Promise<void>>();
+	#histories = Promise.resolve(); // зміни історій ідуть по черзі: читання й запис у сховище не атомарні
 
 	constructor(
 		private readonly storage: Storage,
@@ -288,11 +291,76 @@ export class ClaudeAccount {
 	}
 
 	// Останні 100 подій сесії, найновіші першими
-	async #recent<E>(sessionId: string): Promise<E[]> {
-		const raw = await this.#json<{ data?: E[] }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events?limit=100&sort_order=desc`, await this.tokens(), { platform: "claude_code_sdk" });
+	async #recent<E>(sessionId: string, before?: string): Promise<E[]> {
+		const older = before ? `&before_id=${encodeURIComponent(before)}` : "";
+		const raw = await this.#json<{ data?: E[] }>("GET", `/v1/code/sessions/${encodeURIComponent(sessionId)}/events?limit=100&sort_order=desc${older}`, await this.tokens(), { platform: "claude_code_sdk" });
 		return raw.data ?? [];
 	}
 
+
+	// Історія чату (./history). undefined — сесії немає. Старіше дочитується у фоні: наступний запит панелі вже матиме його.
+	async chat(sessionId: string): Promise<ChatMessage[] | undefined> {
+		const project = (await this.savedProjects()).some((p) => p.id === sessionId) || (await this.#isThread(sessionId));
+		let events: ChatEvent[];
+		try {
+			events = await this.#recent<ChatEvent>(sessionId);
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 404) return undefined;
+			throw err;
+		}
+		const { messages, gap } = await this.#keep(sessionId, events, project);
+		if (gap && !this.#filling.has(sessionId)) {
+			const work = this.#fill(sessionId, project)
+				.catch((err) => console.error(`chat ${sessionId}: older events:`, err))
+				.finally(() => this.#filling.delete(sessionId));
+			this.#filling.set(sessionId, work);
+		}
+		return messages.map(({ key: _, ...m }) => m);
+	}
+
+	// Дочитування, що триває (для waitUntil)
+	filling(sessionId: string): Promise<void> | undefined {
+		return this.#filling.get(sessionId);
+	}
+
+	async #isThread(id: string): Promise<boolean> {
+		for (const p of await this.savedProjects()) if ((await this.#threadIds(p.id)).includes(id)) return true;
+		return false;
+	}
+
+	#change(id: string, change: (saved: History | undefined) => History): Promise<History> {
+		const work = this.#histories.then(async () => {
+			const saved = await this.storage.get<History>(`chat:${id}`);
+			const next = change(saved);
+			if (JSON.stringify(next) !== JSON.stringify(saved)) await this.storage.put(`chat:${id}`, next);
+			return next;
+		});
+		this.#histories = work.then(
+			() => undefined,
+			() => undefined,
+		);
+		return work;
+	}
+
+	#keep(id: string, events: ChatEvent[], project: boolean): Promise<History> {
+		return this.#change(id, (saved) => addRecent(saved, events, project));
+	}
+
+	async #fill(id: string, project: boolean): Promise<void> {
+		let newest = Infinity;
+		for (;;) {
+			const gap = (await this.storage.get<History>(`chat:${id}`))?.gap;
+			if (!gap) return;
+			const events = await this.#recent<ChatEvent>(id, gap.before);
+			await this.#change(id, (saved) => {
+				// Поки читали, з'явилася новіша прогалина: почнемо з неї
+				if (!saved || saved.gap?.before !== gap.before) return (newest = Infinity), saved ?? { seq: 0, messages: [] };
+				const added = addOlder(saved, events, project, newest);
+				newest = added.oldest;
+				return added.history;
+			});
+		}
+	}
 
 	// Сесії акаунта, найновіші першими (як `claude` CLI: /v1/code/sessions). Архівовані відкидаються.
 	async listSessions(limit = 20): Promise<SessionState[]> {
@@ -362,10 +430,12 @@ export class ClaudeAccount {
 		const notes = await this.storage.get<ThreadNotes>(`notes:${old}`);
 		await this.storage.put(`threads:${id}`, await this.#threadIds(old));
 		if (notes) await this.storage.put(`notes:${id}`, notes);
+		const chat = await this.storage.get<History>(`chat:${old}`);
+		if (chat) await this.storage.put(`chat:${id}`, carried(chat));
 		await this.storage.put("projects", saved.map((p) => (p === replaced ? moved : p)));
 		const queued = await this.storage.get<string[]>(`queue:${old}`);
 		if (queued?.length) await this.#enqueue(id, queued);
-		for (const key of ["post", "threads", "notes", "queue"]) await this.storage.delete(`${key}:${old}`);
+		for (const key of ["post", "threads", "notes", "queue", "chat"]) await this.storage.delete(`${key}:${old}`);
 		this.#threads.delete(old);
 		return moved;
 	}
@@ -373,7 +443,11 @@ export class ClaudeAccount {
 	async removeProject(id: string): Promise<void> {
 		await this.storage.put("projects", (await this.savedProjects()).filter((p) => p.id !== id));
 		await this.storage.delete(`post:${id}`);
-		for (const thread of await this.#threadIds(id)) await this.storage.delete(`thread:${thread}`);
+		for (const thread of await this.#threadIds(id)) {
+			await this.storage.delete(`thread:${thread}`);
+			await this.storage.delete(`chat:${thread}`);
+		}
+		await this.storage.delete(`chat:${id}`);
 		await this.storage.delete(`threads:${id}`);
 		await this.storage.delete(`notes:${id}`);
 		await this.storage.delete(`queue:${id}`);
@@ -389,6 +463,7 @@ export class ClaudeAccount {
 	// Події чату проєкту дають і останнє повідомлення, і id гілок; давніші за 100 подій беремо зі збереженого
 	async #readProject(id: string): Promise<{ post?: ProjectPost; threads: string[]; marks: Map<string, Mark> }> {
 		const events = await this.#recent<ProjectEvent>(id);
+		await this.#keep(id, events, true);
 		const [savedPost, savedIds] = [await this.storage.get<ProjectPost>(`post:${id}`), await this.#threadIds(id)];
 		const fresh = lastPost(events);
 		const post = fresh && !(savedPost && savedPost.rev >= fresh.rev) ? fresh : savedPost;
@@ -463,6 +538,7 @@ export class ClaudeAccount {
 		let log: SavedThread = saved ?? { seq: 0, requests: [] };
 		if (fresh || ((resolved || agentStatus(state) !== "working") && (!saved || saved.at !== state.lastEventAt))) {
 			const events = await this.#recent<ProjectEvent & RequestEvent>(id);
+			await this.#keep(id, events, true);
 			log = { ...advance(saved, events), at: state.lastEventAt, requests: openRequests(events) };
 			if (JSON.stringify(log) !== JSON.stringify(saved)) await this.storage.put(`thread:${id}`, log);
 		}
@@ -488,6 +564,7 @@ export class ClaudeAccount {
 		} catch (err) {
 			if (!(err instanceof ApiError && err.status === 409)) throw err;
 		}
+		await this.storage.delete(`chat:${sessionId}`);
 	}
 
 	// Остання відповідь агента: найновіша подія assistant із текстом або result. Події йдуть від найновіших (sort_order=desc працює

@@ -2,7 +2,7 @@ import { extractImages } from "../progress";
 import { toMedia } from "./media";
 import { DEVICE_SESSIONS_MAX } from "./device";
 import { display } from "./oled";
-import type { AnswerOutcome, CloudAsk, CloudSessionInfo, CloudSessions, CloudThread, Device as DevicePort, DeviceNews, DeviceReply, DeviceSession, ReplyOutcome, SpokenReply } from "../../domain/agent";
+import type { AnswerOutcome, ChatMessage, CloudAsk, CloudSessionInfo, CloudSessions, CloudThread, Device as DevicePort, DeviceNews, DeviceReply, DeviceSession, ReplyOutcome, SpokenReply } from "../../domain/agent";
 
 // Диктофон дивиться на хмарні сесії Claude: список, стан, відповідь і rev беруться з самого Claude, воркер нічого не зберігає.
 // Картинка — перше https-зображення у відповіді, інакше остання, яку сесія надіслала сама (/device/cloud/media, interface/cloud/media.ts).
@@ -139,6 +139,11 @@ export class CloudDevice implements DevicePort {
 	async deviceReply(deviceId: string): Promise<DeviceReply | undefined> {
 		const seen = await this.look(deviceId);
 		return seen && shown(seen);
+	}
+
+	async deviceChat(deviceId: string): Promise<ChatMessage[] | undefined> {
+		const found = await this.find(deviceId);
+		return found && this.deps.cloud.chat(found.id);
 	}
 
 	async deviceMedia(deviceId: string): Promise<Uint8Array | undefined> {
