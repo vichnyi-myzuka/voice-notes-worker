@@ -195,7 +195,7 @@ export type CalendarRefusal = "login" | "gone" | "stale" | "refused";
 
 // Для голосу настінної панелі: останнє повідомлення чату проєкту чи гілки (project — id проєкту, у чату той самий, що й id)
 export type DeviceNews = { id: string; rev: number; project: string; title: string };
-export type SpokenReply = { title: string; text: string };
+export type SpokenReply = { text: string };
 // Голос: MP3 24 кГц, один канал
 export type Speech = { say(text: string, voice: string): Promise<Uint8Array> };
 
