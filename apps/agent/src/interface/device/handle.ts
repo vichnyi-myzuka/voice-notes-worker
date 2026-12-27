@@ -4,7 +4,7 @@ import { FULL_MAX, REPLY_MAX, TITLE_MAX, display, full } from "../../application
 import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, VOICE_HINT, withDeadline } from "../../application/voice";
 import type { DeviceEnv } from "../../env";
 import type { CloudLive } from "../../infrastructure/cloud";
-import { handleCalendar } from "./calendar";
+import { CALENDAR_NOTIFY_PATH, calendarNotified, handleCalendar } from "./calendar";
 import { news, speech, type SpeechAgent } from "./speech";
 
 // Диктофон (ESP32, vichnyi-myzuka/recorder) дивиться на сесії агента й відповідає голосом. Cloudflare Access він не вміє, тому
@@ -40,6 +40,8 @@ const U32 = /^\d{1,10}$/;
 const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 
 export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, calendar, voices, live }: { agent: DeviceAgent; llm: Llm; calendar?: Calendar; voices?: Speech; live?: Pick<CloudLive, "connect"> }): Promise<Response> {
+	// Google секрету панелі не знає: у нього свій токен каналу
+	if (calendar && new URL(req.url).pathname === CALENDAR_NOTIFY_PATH) return calendarNotified(req, calendar);
 	if (!env.DEVICE_SECRET) return text("DEVICE_SECRET is not configured", 503);
 	if (!(await safeEqual(req.headers.get("x-secret") ?? "", env.DEVICE_SECRET))) return text("forbidden", 403);
 

@@ -178,6 +178,7 @@ export type Calendar = {
 	events(from: string, days: number): Promise<CalendarEvent[] | undefined>;
 	event(id: string): Promise<CalendarDetails | CalendarRefusal>;
 	change(id: string, change: CalendarChange): Promise<"ok" | CalendarRefusal>;
+	notified?(token: string): Promise<boolean>; // сповіщення Google, що календар змінився; false — чужий токен
 };
 export type CalendarDetails = CalendarEvent & {
 	etag: string; // зміна їде з ним: подію, яку тим часом змінили деінде, не затерти

@@ -1,9 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
-import { tgSendMessage } from "@voice-notes/core";
+import { safeEqual, tgSendMessage } from "@voice-notes/core";
 import type { ChatEnv, McpEnv } from "../../env";
 import type { OAuthToken } from "@voice-notes/oauth";
 import type { Calendar, CalendarChange, CalendarDetails, CalendarEvent, CalendarRefusal, CloudSessions, CloudThread } from "../../domain/agent";
-import { calendarEvent, calendarEvents, changeCalendarEvent } from "../calendar";
+import { type Watch, calendarEvent, calendarEvents, changeCalendarEvent, watchCalendars, watchDue } from "../calendar";
 import { CALENDAR_EVENTS_SCOPE, CALENDAR_PANEL_SCOPE, CLOUD_SILPO_PATH, calendarLogin, silpoLogin } from "../logins";
 import { SessionImages } from "./images";
 import { Live, type LiveChange } from "./live";
@@ -239,9 +239,27 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	calendarCallback(code: string, state: string) {
 		return this.#calendar.callback(code, state);
 	}
-	async calendarEvents(from: string, days: number): Promise<CalendarEvent[] | undefined> {
+	// notify — куди Google слати сповіщення про зміни
+	async calendarEvents(from: string, days: number, notify?: string): Promise<CalendarEvent[] | undefined> {
 		const token = await this.#calendar.accessToken();
+		if (token && notify) this.ctx.waitUntil(this.#watchCalendars(token.access, notify).catch((err) => console.error("calendar watch:", err)));
 		return token && calendarEvents(token.access, from, days);
+	}
+	// Канали продовжуємо, поки панель питає про календар: без неї сповіщення нікому не потрібні
+	async #watchCalendars(access: string, address: string): Promise<void> {
+		const now = Date.now();
+		const saved = await this.ctx.storage.get<Watch>("calendar-watch");
+		if (!watchDue(saved, now)) return;
+		const watch = { token: saved?.token ?? crypto.randomUUID(), checked: now, channels: saved?.channels ?? {} };
+		// До запитів: інакше паралельний виклик відкрив би ті самі канали, а перше сповіщення не впізнало б токена
+		await this.ctx.storage.put("calendar-watch", watch);
+		await this.ctx.storage.put("calendar-watch", await watchCalendars(access, address, watch, now));
+	}
+	async calendarNotified(token: string): Promise<boolean> {
+		const saved = await this.ctx.storage.get<Watch>("calendar-watch");
+		if (!saved || !(await safeEqual(token, saved.token))) return false;
+		await this.#live.tell({ type: "calendar" });
+		return true;
 	}
 	async calendarEvent(id: string): Promise<CalendarDetails | CalendarRefusal> {
 		const token = await this.#calendar.accessToken();
@@ -333,12 +351,13 @@ export function cloudLive(ns: DurableObjectNamespace<CloudLog>): CloudLive {
 }
 
 // Порт Calendar (domain/agent) поверх DO
-export function cloudCalendar(ns: DurableObjectNamespace<CloudLog>): Calendar {
+export function cloudCalendar(ns: DurableObjectNamespace<CloudLog>, notify?: string): Calendar {
 	const stub = ns.get(ns.idFromName("cloud"));
 	return {
-		events: (from, days) => stub.calendarEvents(from, days),
+		events: (from, days) => stub.calendarEvents(from, days, notify),
 		event: (id) => stub.calendarEvent(id),
 		change: (id, change) => stub.changeCalendarEvent(id, change),
+		notified: (token) => stub.calendarNotified(token),
 	};
 }
 
