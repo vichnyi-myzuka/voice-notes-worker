@@ -195,6 +195,43 @@ export class ClaudeAccount {
 		});
 	}
 
+	// Повідомлення в чат проєкту. Якщо збережену сесію архівовано, чат веде вже інша, а її id ми не знаємо: повідомлення чекає на неї
+	// (followProject, addProject). Розархівовувати стару не можна: відповідав би координатор, якого в чаті вже нема.
+	async tellProject(id: string, text: string): Promise<"sent" | "queued"> {
+		try {
+			await this.send(id, text);
+			return "sent";
+		} catch (err) {
+			if (!(err instanceof ApiError && err.status === 409 && err.message.includes("session_not_active"))) throw err;
+		}
+		const now = (await this.savedProjects()).find((p) => p.was?.includes(id))?.id;
+		await this.#enqueue(now ?? id, [text]);
+		console.log(`project chat ${id}: archived, message queued`);
+		if (!now) return "queued";
+		// Поки надсилали, чат перейшов на нову сесію
+		await this.#deliver(now);
+		return "sent";
+	}
+
+	async #enqueue(id: string, texts: string[]): Promise<void> {
+		await this.storage.put(`queue:${id}`, [...((await this.storage.get<string[]>(`queue:${id}`)) ?? []), ...texts].slice(-QUEUE_KEPT));
+	}
+
+	// Чергу забираємо до надсилання: паралельний хук не має надіслати те саме вдруге. Що не дійшло, повертається.
+	async #deliver(id: string): Promise<void> {
+		const texts = await this.storage.get<string[]>(`queue:${id}`);
+		if (!texts?.length) return;
+		await this.storage.delete(`queue:${id}`);
+		for (let i = 0; i < texts.length; i++) {
+			try {
+				await this.send(id, texts[i]);
+			} catch (err) {
+				await this.#enqueue(id, texts.slice(i));
+				throw err;
+			}
+		}
+	}
+
 	// Відповідь на запит дозволу (Allow / Deny) — подія control_response, як у stream-json протоколі Claude Code. Дозвіл одноразовий і лише
 	// на той запит, який бачила людина: якщо його вже закрито чи сесія питає інше — "stale", нічого не шлемо.
 	async answer(sessionId: string, requestId: string, allow: boolean): Promise<"ok" | "stale" | "unsupported"> {
@@ -272,11 +309,17 @@ export class ClaudeAccount {
 		return (await this.storage.get<SavedProject[]>("projects")) ?? [];
 	}
 
-	// undefined — вставлено не id чату проєкту (помилка мережі чи невідомий id — виняток)
+	// undefined — вставлено не id чату проєкту (помилка мережі чи невідомий id — виняток). Якщо в списку є архівований чат з тією самою
+	// назвою, новий стає на його місце з його гілками й повідомленнями, що чекали.
 	async addProject(pasted: string): Promise<SavedProject | undefined> {
 		const id = coordinatorId(pasted);
-		const name = id && projectName((await this.session(id)).title);
+		const { title, status } = id ? await this.session(id) : {};
+		const name = projectName(title);
 		if (!id || !name) return undefined;
+		if (status !== "archived" && !(await this.savedProjects()).some((p) => p.id === id) && (await this.#replaceArchived(id, name))) {
+			await this.#deliver(id).catch((err) => console.error(`project chat ${id}: queue not delivered:`, err));
+			return { id, name };
+		}
 		const saved = (await this.savedProjects()).filter((p) => p.id !== id);
 		await this.storage.put("projects", [...saved, { id, name }]);
 		return { id, name };
@@ -285,13 +328,27 @@ export class ClaudeAccount {
 	// Чат проєкту інколи перезапускається з новою сесією, а стару архівовано: писати в неї вже не можна. Нова сесія повідомляє про себе
 	// хуком Stop; якщо вона координатор проєкту з тією самою назвою, а збережену сесію архівовано, займає її місце. Гілки лишаються.
 	// Останнє повідомлення не переносимо: rev — номер події, у новій сесії він починається спочатку.
+	// Сесія, що повідомила про себе, жива: віддаємо їй повідомлення з черги (tellProject).
 	async followProject(reported: string): Promise<SavedProject | undefined> {
+		const moved = await this.#follow(reported);
+		const id = coordinatorId(reported);
+		if (id) await this.#deliver(id).catch((err) => console.error(`project chat ${id}: queue not delivered:`, err));
+		return moved;
+	}
+
+	async #follow(reported: string): Promise<SavedProject | undefined> {
 		const id = coordinatorId(reported);
 		const before = await this.savedProjects();
 		if (!id || !before.length || before.some((p) => p.id === id || p.was?.includes(id))) return undefined;
 		const { title, status } = await this.#state(id);
 		const name = projectName(title);
 		if (!name || status === "archived") return undefined;
+		return this.#replaceArchived(id, name);
+	}
+
+	// Ставить сесію id на місце архівованого чату з тією самою назвою; undefined — такого нема або їх кілька
+	async #replaceArchived(id: string, name: string): Promise<SavedProject | undefined> {
+		const before = await this.savedProjects();
 		const same = before.filter((p) => p.name === name);
 		const archived = await Promise.all(same.map(async (p) => (await this.#state(p.id)).status === "archived"));
 		const gone = same.filter((_, i) => archived[i]);
@@ -306,7 +363,9 @@ export class ClaudeAccount {
 		await this.storage.put(`threads:${id}`, await this.#threadIds(old));
 		if (notes) await this.storage.put(`notes:${id}`, notes);
 		await this.storage.put("projects", saved.map((p) => (p === replaced ? moved : p)));
-		for (const key of ["post", "threads", "notes"]) await this.storage.delete(`${key}:${old}`);
+		const queued = await this.storage.get<string[]>(`queue:${old}`);
+		if (queued?.length) await this.#enqueue(id, queued);
+		for (const key of ["post", "threads", "notes", "queue"]) await this.storage.delete(`${key}:${old}`);
 		this.#threads.delete(old);
 		return moved;
 	}
@@ -317,6 +376,7 @@ export class ClaudeAccount {
 		for (const thread of await this.#threadIds(id)) await this.storage.delete(`thread:${thread}`);
 		await this.storage.delete(`threads:${id}`);
 		await this.storage.delete(`notes:${id}`);
+		await this.storage.delete(`queue:${id}`);
 		this.#threads.delete(id);
 	}
 
@@ -463,6 +523,8 @@ const THREADS_SHOWN = 12;
 const NOTES_KEPT = 80;
 // Скільки попередніх сесій чату пам'ятаємо
 const WAS_KEPT = 20;
+// Скільки повідомлень чекають на нову сесію чату
+const QUEUE_KEPT = 20;
 // Як часто дивитись, чи не відкрили завершену гілку знову
 const RECHECK_MS = 20_000;
 const THREADS_FRESH_MS = 10_000;
