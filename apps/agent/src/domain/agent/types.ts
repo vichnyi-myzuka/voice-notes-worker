@@ -170,12 +170,27 @@ export type Device = {
 };
 
 // Календар власника для настінної панелі. start і end — київський час `2026-12-27T14:30` або день `2026-12-27` для події на весь день
-// (end тоді — наступний день після останнього). color — колір календаря `#rrggbb`.
-export type CalendarEvent = { title: string; start: string; end: string; place?: string; color?: string };
+// (end тоді — наступний день після останнього). color — колір події, а без власного колір календаря, `#rrggbb`.
+// id — непрозорий для панелі: за ним вона просить деталі й зміну.
+export type CalendarEvent = { id: string; title: string; start: string; end: string; place?: string; color?: string };
 export type Calendar = {
 	// Події, що зачіпають days днів від from (`YYYY-MM-DD`); undefined — входу в Google немає.
 	events(from: string, days: number): Promise<CalendarEvent[] | undefined>;
+	event(id: string): Promise<CalendarDetails | CalendarRefusal>;
+	change(id: string, change: CalendarChange): Promise<"ok" | CalendarRefusal>;
 };
+export type CalendarDetails = CalendarEvent & {
+	etag: string; // зміна їде з ним: подію, яку тим часом змінили деінде, не затерти
+	calendar: string;
+	description?: string;
+	repeat?: string; // «щотижня: нд»; є лише в повторюваної
+	guests?: { name: string; reply: "yes" | "no" | "maybe" | "none" }[]; // без самого власника
+	edit: "yes" | "no" | "login"; // login — змінювати можна після нового входу в Google
+};
+// Лише те, що міняється. start і end разом, у тому ж вигляді, що в CalendarEvent. series — усі повторення (день тоді лишається), notify — лист гостям.
+export type CalendarChange = { etag: string; title?: string; place?: string; start?: string; end?: string; series?: boolean; notify?: boolean };
+// login — нема входу чи дозволу на зміну; gone — події нема; stale — її змінили; refused — Google цього не дозволяє
+export type CalendarRefusal = "login" | "gone" | "stale" | "refused";
 
 // Хмарні сесії Claude: агенти працюють у застосунку Claude (claude.ai/code), воркер лише створює сесії й читає їх для диктофона.
 // Реалізує infrastructure/cloud; id — id сесії Claude (`session_…`). Усе береться з самого Claude, воркер зберігає лише проєкти, id їхніх гілок і останнє прочитане в них.

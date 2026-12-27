@@ -55,9 +55,10 @@ export const calendarLogin = (storage: ConstructorParameters<typeof OAuthLogin>[
 		client,
 	});
 
-// Вхід для настінної панелі (DO CloudLog, лише читання). Адреса повернення та сама, що й у старого агента: вона вже дозволена в Google Cloud.
+// Вхід для настінної панелі (DO CloudLog): читати календарі й міняти події. Адреса повернення та сама, що й у старого агента: вона вже дозволена в Google Cloud.
 export const CALENDAR_LOGIN_PATH = "/calendar/";
-export const CALENDAR_READ_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
+export const CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+export const CALENDAR_PANEL_SCOPE = `https://www.googleapis.com/auth/calendar.readonly ${CALENDAR_EVENTS_SCOPE}`;
 
 // Входи всіх OAuth-сервісів реєстру (Sure входу не має). Сторінка /<сервіс>/login і /<сервіс>/callback однакова для всіх.
 export const mcpLogins = (storage: ConstructorParameters<typeof OAuthLogin>[0], google: GoogleClient): Record<OAuthMcpName, OAuthLogin> => ({

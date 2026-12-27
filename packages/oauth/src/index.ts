@@ -14,9 +14,9 @@ export type OAuthProvider = {
 	register?: { url: string; clientName: string }; // динамічна реєстрація клієнта (замість `client`)
 };
 
-export type OAuthToken = { access: string; expiresAt: number };
+export type OAuthToken = { access: string; expiresAt: number; scope?: string }; // scope — права, які сервіс справді дав (якщо він їх називає)
 
-type Tokens = { access: string; refresh?: string; expiresAt: number };
+type Tokens = OAuthToken & { refresh?: string };
 type Client = { id: string; secret?: string; redirect: string };
 type State = {
 	client?: Client; // лише для динамічної реєстрації
@@ -31,6 +31,8 @@ const DEFAULT_TTL_S = 3600;
 
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const random = (n: number) => b64url(crypto.getRandomValues(new Uint8Array(n)));
+
+const given = ({ access, expiresAt, scope }: Tokens): OAuthToken => ({ access, expiresAt, ...(scope && { scope }) });
 
 export class OAuthLogin {
 	constructor(
@@ -91,13 +93,14 @@ export class OAuthLogin {
 	async accessToken(): Promise<OAuthToken | undefined> {
 		const s = await this.load();
 		if (!s.tokens) return undefined;
-		if (s.tokens.expiresAt - Date.now() > REFRESH_MARGIN_MS) return { access: s.tokens.access, expiresAt: s.tokens.expiresAt };
+		if (s.tokens.expiresAt - Date.now() > REFRESH_MARGIN_MS) return given(s.tokens);
 		if (!s.tokens.refresh || (this.provider.register && !s.client)) return undefined;
 		try {
 			const fresh = await this.token(s.client, { grant_type: "refresh_token", refresh_token: s.tokens.refresh });
 			// Сервер міг не повернути новий refresh_token: тоді лишається старий.
-			await this.save({ ...s, tokens: { ...fresh, refresh: fresh.refresh ?? s.tokens.refresh } });
-			return { access: fresh.access, expiresAt: fresh.expiresAt };
+			const tokens = { ...fresh, refresh: fresh.refresh ?? s.tokens.refresh, ...(!fresh.scope && s.tokens.scope && { scope: s.tokens.scope }) };
+			await this.save({ ...s, tokens });
+			return given(tokens);
 		} catch (err) {
 			console.error(`${this.provider.name} refresh failed:`, err);
 			return undefined;
@@ -123,8 +126,8 @@ export class OAuthLogin {
 		const form = new URLSearchParams({ ...params, client_id: client?.id ?? "", ...(client?.secret && { client_secret: client.secret }) });
 		const res = await fetch(this.provider.tokenUrl, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form });
 		if (!res.ok) throw new Error(`${name} token ${res.status}`);
-		const body = await res.json<{ access_token?: string; refresh_token?: string; expires_in?: number }>();
+		const body = await res.json<{ access_token?: string; refresh_token?: string; expires_in?: number; scope?: string }>();
 		if (!body.access_token) throw new Error(`${name} token: no access_token`);
-		return { access: body.access_token, ...(body.refresh_token && { refresh: body.refresh_token }), expiresAt: Date.now() + (body.expires_in ?? DEFAULT_TTL_S) * 1000 };
+		return { access: body.access_token, ...(body.refresh_token && { refresh: body.refresh_token }), expiresAt: Date.now() + (body.expires_in ?? DEFAULT_TTL_S) * 1000, ...(body.scope && { scope: body.scope }) };
 	}
 }

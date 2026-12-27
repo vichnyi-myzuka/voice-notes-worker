@@ -23,6 +23,7 @@ import { handleCalendar } from "./calendar";
 //   POST /device/sessions/<id>/choose?based_on=<rev>&option=<n> → варіант (з 0) відповіді на питання агента: 200 ok | 409 stale | 422 нема такого | 404
 //   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 403 це проєкт чи гілка | 404 невідома чи вже видалена
 //   GET  /device/calendar?from=<день>&days=<n>    → події Google Calendar власника, JSON для настінної панелі (./calendar)
+//   GET|POST /device/calendar/event?id=<id>       → деталі однієї події та її зміна (./calendar)
 export const DEVICE_PATH = "/device";
 
 // Диктофону доступне й видалення сесії: те саме Sessions.remove, що в /delete, веб-інтерфейсі й кнопках.
@@ -39,7 +40,7 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, c
 	if (!(await safeEqual(req.headers.get("x-secret") ?? "", env.DEVICE_SECRET))) return text("forbidden", 403);
 
 	const url = new URL(req.url);
-	if (calendar && url.pathname === `${DEVICE_PATH}/calendar`) return req.method === "GET" ? handleCalendar(url.searchParams, calendar) : text("method not allowed", 405);
+	if (calendar && (url.pathname === `${DEVICE_PATH}/calendar` || url.pathname === `${DEVICE_PATH}/calendar/event`)) return handleCalendar(req, url, calendar);
 	if (url.pathname === `${DEVICE_PATH}/sessions`) {
 		if (req.method !== "GET") return text("method not allowed", 405);
 		return text(listing(await agent.deviceSessions()));
