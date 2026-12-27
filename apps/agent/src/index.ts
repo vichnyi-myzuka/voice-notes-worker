@@ -1,6 +1,6 @@
 // Розгортається через GitHub Actions після мержу в main зі схваленням (environment production-agent, див. README, «CI/CD»).
 import type { Env } from "./env";
-import { cloudCalendar, cloudLog, cloudSessions } from "./infrastructure/cloud";
+import { cloudCalendar, cloudLive, cloudLog, cloudSessions } from "./infrastructure/cloud";
 import { firmware } from "./infrastructure/firmware";
 import { elevenSpeech } from "./infrastructure/speech";
 import { workersLlm } from "@voice-notes/core";
@@ -42,9 +42,9 @@ export default {
 		if (url.pathname.startsWith(CLOUD_MEDIA_PATH)) return handleCloudMedia(req, env, cloudSessions(env.CLOUD_LOG)); // картинки для диктофона із хмарних сесій
 		if (url.pathname === CLOUD_HOOK_PATH || url.pathname.startsWith(CLOUD_API_PATH) || url.pathname.startsWith(CALENDAR_LOGIN_PATH)) {
 			const cloud = cloudLog(env.CLOUD_LOG); // один DO: журнал маршруту, входи в claude.ai, Сільпо й Google Calendar
-			return handleCloud(req, env, cloud, cloud, cloud, cloud);
+			return handleCloud(req, env, cloud, cloud, cloud, cloud, cloudLive(env.CLOUD_LOG));
 		}
-		if (url.pathname.startsWith(`${DEVICE_PATH}/`)) return handleDevice(req, env, { agent: new CloudDevice({ cloud: cloudSessions(env.CLOUD_LOG), fetchImage }), llm: workersLlm(env), calendar: cloudCalendar(env.CLOUD_LOG), voices: elevenSpeech(env.AI) });
+		if (url.pathname.startsWith(`${DEVICE_PATH}/`)) return handleDevice(req, env, { agent: new CloudDevice({ cloud: cloudSessions(env.CLOUD_LOG), fetchImage }), llm: workersLlm(env), calendar: cloudCalendar(env.CLOUD_LOG), voices: elevenSpeech(env.AI), live: cloudLive(env.CLOUD_LOG) });
 		return retiredPage();
 	},
 } satisfies ExportedHandler<Env>;

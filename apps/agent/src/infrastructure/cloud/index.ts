@@ -6,10 +6,12 @@ import type { Calendar, CalendarChange, CalendarDetails, CalendarEvent, Calendar
 import { calendarEvent, calendarEvents, changeCalendarEvent } from "../calendar";
 import { CALENDAR_EVENTS_SCOPE, CALENDAR_PANEL_SCOPE, CLOUD_SILPO_PATH, calendarLogin, silpoLogin } from "../logins";
 import { SessionImages } from "./images";
+import { Live, type LiveChange } from "./live";
 import { voiceMessage } from "./projects";
 import { isCard, threadMessage } from "./threads";
 import { ApiError, ClaudeAccount, agentStatus, loginReminder, pendingAsk, threadAsk, type AuthStatus, type NewSessionInput, type SavedProject, type SessionEvent, type SessionState, type ThreadState } from "./account";
 
+export type { LiveChange } from "./live";
 export type { AuthStatus, NewSessionInput, RefreshNote, SavedProject, SessionEvent, SessionState } from "./account";
 
 // СПАЙК (docs/cloud-sessions.md): Durable Object хмарних сесій Claude, один екземпляр (`cloud`) на воркер.
@@ -17,7 +19,8 @@ export type { AuthStatus, NewSessionInput, RefreshNote, SavedProject, SessionEve
 // 2. Власний вхід воркера в claude.ai (ClaudeAccount) і звичайні сесії через HTTP API. Токени не покидають DO.
 // 3. Вхід у Сільпо для MCP хмарних сесій (назовні йде лише короткий access-токен для проксі interface/cloud/mcp.ts).
 // 4. Вхід у Google Calendar і події для настінної панелі (токен назовні не йде).
-// 5. Alarm: нагадування власникові в Telegram за REMIND_BEFORE_MS до кінця строку входу.
+// 5. Постійні з'єднання настінної панелі (./live).
+// 6. Alarm: нагадування власникові в Telegram за REMIND_BEFORE_MS до кінця строку входу.
 export type CloudEvent = {
 	type: "fire" | "hook";
 	at: number;
@@ -57,6 +60,12 @@ export interface CloudSilpo {
 	silpoToken(): Promise<string | undefined>;
 }
 
+// Постійне з'єднання настінної панелі: сказати всім, що змінилося, і прийняти нове (after — останній отриманий номер)
+export interface CloudLive {
+	tell(change: LiveChange): Promise<void>;
+	connect(after?: number): Promise<Response>;
+}
+
 // Вхід, зроблений ще до змін подій, дозволу на них не має
 const maySave = (token: OAuthToken) => !!token.scope?.split(" ").includes(CALENDAR_EVENTS_SCOPE);
 
@@ -80,6 +89,23 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	#silpo = silpoLogin(this.ctx.storage, `${CLOUD_SILPO_PATH}callback`);
 	#silpoFresh?: Promise<string | undefined>;
 	#calendar = calendarLogin(this.ctx.storage, { id: this.env.GOOGLE_CLIENT_ID, secret: this.env.GOOGLE_CLIENT_SECRET }, CALENDAR_PANEL_SCOPE);
+
+	#live = new Live(this.ctx.storage, this.ctx);
+
+	// Єдиний запит повз RPC: WebSocket через RPC не передати. Секрет уже перевірив interface/device.
+	async fetch(req: Request): Promise<Response> {
+		if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("not found", { status: 404 });
+		const after = new URL(req.url).searchParams.get("after");
+		return this.#live.connect(after === null ? undefined : Number(after));
+	}
+	tellPanel(change: LiveChange) {
+		return this.#live.tell(change);
+	}
+	// Панель лише слухає; ping обробляє середовище
+	webSocketMessage(): void {}
+	webSocketClose(ws: WebSocket): void {
+		ws.close();
+	}
 
 	async add(event: CloudEvent): Promise<void> {
 		const events = (await this.ctx.storage.get<CloudEvent[]>(KEY)) ?? [];
@@ -295,6 +321,14 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 		archive: (id) => stub.archive(id),
 		saveImage: (id, media) => stub.saveImage(id, media),
 		image: (id) => stub.image(id),
+	};
+}
+
+export function cloudLive(ns: DurableObjectNamespace<CloudLog>): CloudLive {
+	const stub = ns.get(ns.idFromName("cloud"));
+	return {
+		tell: (change) => stub.tellPanel(change),
+		connect: (after) => stub.fetch(`https://cloud/live${after === undefined ? "" : `?after=${after}`}`, { headers: { upgrade: "websocket" } }),
 	};
 }
 

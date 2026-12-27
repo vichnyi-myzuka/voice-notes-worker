@@ -3,6 +3,7 @@ import type { AnswerOutcome, Calendar, Device, DeviceSession, Sessions, Speech }
 import { FULL_MAX, REPLY_MAX, TITLE_MAX, display, full } from "../../application/device";
 import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, VOICE_HINT, withDeadline } from "../../application/voice";
 import type { DeviceEnv } from "../../env";
+import type { CloudLive } from "../../infrastructure/cloud";
 import { handleCalendar } from "./calendar";
 import { news, speech, type SpeechAgent } from "./speech";
 
@@ -23,6 +24,7 @@ import { news, speech, type SpeechAgent } from "./speech";
 //   POST /device/sessions/<id>/allow|deny?based_on=<rev> → відповідь на запит дозволу: 200 ok | 409 stale | 422 лише в застосунку | 404
 //   POST /device/sessions/<id>/choose?based_on=<rev>&option=<n> → варіант (з 0) відповіді на питання агента: 200 ok | 409 stale | 422 нема такого | 404
 //   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 403 це проєкт чи гілка | 404 невідома чи вже видалена
+//   GET  /device/live[?after=<номер>]             → WebSocket: що змінилося, одразу як це сталося (infrastructure/cloud/live.ts)
 //   GET  /device/calendar?from=<день>&days=<n>    → події Google Calendar власника, JSON для настінної панелі (./calendar)
 //   GET|POST /device/calendar/event?id=<id>       → деталі однієї події та її зміна (./calendar)
 //   GET  /device/news, /device/speech, /device/sessions/<id>/speech → нові повідомлення агентів голосом настінної панелі (./speech)
@@ -37,11 +39,16 @@ const U32 = /^\d{1,10}$/;
 
 const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 
-export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, calendar, voices }: { agent: DeviceAgent; llm: Llm; calendar?: Calendar; voices?: Speech }): Promise<Response> {
+export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, calendar, voices, live }: { agent: DeviceAgent; llm: Llm; calendar?: Calendar; voices?: Speech; live?: Pick<CloudLive, "connect"> }): Promise<Response> {
 	if (!env.DEVICE_SECRET) return text("DEVICE_SECRET is not configured", 503);
 	if (!(await safeEqual(req.headers.get("x-secret") ?? "", env.DEVICE_SECRET))) return text("forbidden", 403);
 
 	const url = new URL(req.url);
+	if (live && url.pathname === `${DEVICE_PATH}/live`) {
+		if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return text("websocket expected", 426);
+		const after = url.searchParams.get("after");
+		return after === null || /^\d{1,15}$/.test(after) ? live.connect(after === null ? undefined : Number(after)) : text("bad after", 400);
+	}
 	if (calendar && (url.pathname === `${DEVICE_PATH}/calendar` || url.pathname === `${DEVICE_PATH}/calendar/event`)) return handleCalendar(req, url, calendar);
 	if (url.pathname === `${DEVICE_PATH}/news`) return req.method === "GET" ? news(agent) : text("method not allowed", 405);
 	if (url.pathname === `${DEVICE_PATH}/speech`) return req.method === "GET" ? speech(agent, voices, url.searchParams) : text("method not allowed", 405);
