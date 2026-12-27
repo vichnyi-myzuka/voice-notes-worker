@@ -18,7 +18,7 @@ export type ProjectEvent = { sequence_num?: string | number; created_at?: string
 export type ProjectPost = { rev: number; text: string };
 
 // Що з виклику інструмента видно в чаті проєкту. Звичайний текст сесії координатора в чат не потрапляє.
-function posted(b: Block): string | undefined {
+export function posted(b: Block): string | undefined {
 	const field = (k: string) => (typeof b.input?.[k] === "string" ? (b.input[k] as string).trim() : "");
 	if (b.type !== "tool_use") return undefined;
 	if (b.name?.endsWith("__post_message")) return field("text") || undefined;
@@ -31,7 +31,7 @@ function posted(b: Block): string | undefined {
 }
 
 // Відповідь починається з цитати запису (про це просить voiceMessage): на малому екрані вона зайва
-const withoutQuote = (text: string) => text.replace(/^(?:\s*>[^\n]*(?:\n|$))+/, "").trim() || text;
+export const withoutQuote = (text: string) => text.replace(/^(?:\s*>[^\n]*(?:\n|$))+/, "").trim() || text;
 
 // Найновіше повідомлення Claude в чаті проєкту; rev — номер його події
 export function lastPost(events: ProjectEvent[]): ProjectPost | undefined {

@@ -32,6 +32,7 @@ function fakeCloud(sessions: { id: string; title: string; status?: "working" | "
 		},
 		projects: async () => [],
 		projectPost: async () => undefined,
+		chat: async () => undefined,
 		tellProject: async () => {},
 		lastReply: async (id) => sessions.find((x) => x.id === id)?.reply,
 		threads: async () => [],

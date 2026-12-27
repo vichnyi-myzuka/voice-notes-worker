@@ -207,6 +207,8 @@ export type CloudTask = { text: string; title?: string; repo?: string; branch?: 
 // запиту йдуть по черзі, step — номер поточного.
 export type CloudAsk = { requestId: string; text: string; allowable: boolean; question?: { step: number; options: string[] } };
 export type CloudSessionInfo = { id: string; title: string; status: AgentStatus; asks?: boolean; ask?: CloudAsk };
+// Повідомлення чату: n — порядок (росте), at — секунди від epoch, me — від власника, voice — сказане в диктофон чи на панелі
+export type ChatMessage = { n: number; at: number; me?: true; voice?: true; text: string };
 // Гілка проєкту claude.ai. ask — запит дозволу або картка рішення; post — останнє повідомлення Claude в гілці; done — роботу завершено.
 export type CloudThread = CloudSessionInfo & { post?: { rev: number; text: string }; done: boolean; at?: string };
 export type CloudSessions = {
@@ -222,6 +224,8 @@ export type CloudSessions = {
 	projects(): Promise<{ id: string; name: string; was?: string[] }[]>; // was — попередні сесії того самого чату
 	// Останнє повідомлення Claude в чаті проєкту
 	projectPost(id: string): Promise<{ rev: number; text: string } | undefined>;
+	// Повідомлення власника й агента від найстаршого; undefined — сесії немає. Давнє дочитується у фоні й з'являється в наступних відповідях.
+	chat(id: string): Promise<ChatMessage[] | undefined>;
 	// Гілки проєкту; cached — досить недавнього знімка
 	threads(project: string, cached: boolean): Promise<CloudThread[]>;
 	// undefined — це не гілка доданого проєкту

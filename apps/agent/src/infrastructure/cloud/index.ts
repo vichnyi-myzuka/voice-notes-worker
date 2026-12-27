@@ -190,6 +190,12 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	projectPost(id: string) {
 		return this.#account.projectPost(id);
 	}
+	async chat(id: string) {
+		const messages = await this.#account.chat(id);
+		const filling = this.#account.filling(id);
+		if (filling) this.ctx.waitUntil(filling);
+		return messages;
+	}
 	threads(project: string, cached: boolean) {
 		return this.#account.threads(project, cached);
 	}
@@ -339,6 +345,7 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 		},
 		projects: () => stub.savedProjects(),
 		projectPost: (id) => stub.projectPost(id),
+		chat: (id) => stub.chat(id),
 		threads: async (project, cached) => ((await stub.threads(project, cached)) as unknown as ThreadState[]).map(thread),
 		thread: async (id) => {
 			const t = (await stub.thread(id)) as unknown as ThreadState | undefined;
