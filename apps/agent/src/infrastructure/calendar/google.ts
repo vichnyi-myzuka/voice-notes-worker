@@ -33,9 +33,9 @@ export class CalendarError extends Error {
 	}
 }
 
-export async function google<T>(token: string, path: string, params: Record<string, string> = {}, change?: { body: unknown; etag?: string }): Promise<T> {
+export async function google<T>(token: string, path: string, params: Record<string, string> = {}, change?: { body: unknown; etag?: string; method?: "PATCH" | "POST" }): Promise<T> {
 	const headers: Record<string, string> = { authorization: `Bearer ${token}`, ...(change && { "content-type": "application/json" }), ...(change?.etag && { "if-match": change.etag }) };
-	const res = await fetch(`${API}${path}?${new URLSearchParams(params)}`, { headers, ...(change && { method: "PATCH", body: JSON.stringify(change.body) }) });
+	const res = await fetch(`${API}${path}?${new URLSearchParams(params)}`, { headers, ...(change && { method: change.method ?? "PATCH", body: JSON.stringify(change.body) }) });
 	if (!res.ok) throw new CalendarError(res.status, await res.text().catch(() => ""));
 	return res.json<T>();
 }
@@ -51,6 +51,11 @@ export async function pages<T>(token: string, path: string, params: Record<strin
 	}
 	return items;
 }
+
+type Listed = { id: string; backgroundColor?: string; selected?: boolean; hidden?: boolean };
+
+// Календарі, показані в Google Calendar
+export const shownCalendars = async (token: string) => (await pages<Listed>(token, "/users/me/calendarList", { minAccessRole: "reader" })).filter((c) => c.selected && !c.hidden);
 
 const clock = new Intl.DateTimeFormat("sv-SE", { timeZone: CALENDAR_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 // `2026-12-27` для події на весь день, інакше київський час `2026-12-27T14:30`

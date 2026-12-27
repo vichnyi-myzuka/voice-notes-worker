@@ -1,6 +1,7 @@
 import { safeEqual, verifyAccess } from "@voice-notes/core";
+import { toDeviceId } from "../../application/device";
 import type { AccessEnv, CloudEnv } from "../../env";
-import type { CloudAccountApi, CloudCalendar, CloudEvent, CloudLogStore, CloudSilpo, NewSessionInput } from "../../infrastructure/cloud";
+import type { CloudAccountApi, CloudCalendar, CloudEvent, CloudLive, CloudLogStore, CloudSilpo, NewSessionInput } from "../../infrastructure/cloud";
 import { CALENDAR_LOGIN_PATH, CLOUD_SILPO_PATH } from "../../infrastructure/logins";
 import { handleProjects } from "./projects";
 
@@ -10,6 +11,8 @@ import { handleProjects } from "./projects";
 //   GET  /api/cloud/fire?text=…   (Access) → запускає сесію: {ref, session_id, url, ms}
 //   GET  /api/cloud/events        (Access) → останні події: запуски і хуки (хук зіставлено з запуском за ref)
 //   POST /device/cloud/hook       (x-secret: CLOUD_HOOK_SECRET, x-cloud-ref, x-session-id) → приймає тіло хука; /device/* стоїть повз Access (ADR 0003)
+//
+//        …з заголовком x-event: changed (scripts/changed.sh) → лише сигнал настінній панелі (/device/live), тіла нема
 //
 // Зіставлення: `session_id` у тілі хука — внутрішній UUID сесії, не `cse_…` з відповіді `fire`, тому воркер дописує в текст запуску
 // `cloud-ref:<ref>`, а хук знаходить цей рядок у транскрипті сесії і передає заголовком `x-cloud-ref`.
@@ -144,13 +147,19 @@ function loginPage(authorizeUrl: string): Response {
 
 const escapeAttr = (s: string) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
-export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: CloudLogStore, account?: CloudAccountApi, silpo?: CloudSilpo, calendar?: CloudCalendar): Promise<Response> {
+export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: CloudLogStore, account?: CloudAccountApi, silpo?: CloudSilpo, calendar?: CloudCalendar, live?: Pick<CloudLive, "tell">): Promise<Response> {
 	const url = new URL(req.url);
 
 	if (url.pathname === CLOUD_HOOK_PATH) {
 		if (!env.CLOUD_HOOK_SECRET) return json({ error: "CLOUD_HOOK_SECRET is not configured" }, 503);
 		if (!(await safeEqual(req.headers.get("x-secret") ?? "", env.CLOUD_HOOK_SECRET))) return json({ error: "forbidden" }, 403);
 		if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+		// Настінна панель дізнається про сесію одразу. Збій тут хука не стосується: панель зрідка перечитує все й сама.
+		const session = req.headers.get("x-session-id")?.trim() ?? "";
+		const known = SESSION_RE.test(session);
+		if (live && known) await live.tell({ type: "session", id: toDeviceId(session) }).catch((err: unknown) => void console.error(`live ${session}:`, err));
+		// changed.sh: повідомлення посеред ходу чи його початок, у журнал запусків не йде
+		if (req.headers.get("x-event") === "changed") return json({ ok: true });
 		const raw = (await req.text()).slice(0, MAX_BODY);
 		let body: Record<string, unknown> = {};
 		try {
@@ -178,8 +187,7 @@ export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: 
 			},
 		});
 		// Чат проєкту міг перезапуститися з новою сесією: тоді диктофон має писати в неї. Збій тут хука не стосується.
-		const session = req.headers.get("x-session-id")?.trim() ?? "";
-		if (account && SESSION_RE.test(session)) {
+		if (account && known) {
 			const moved = await account.followProject(session).catch((err: unknown) => void console.error(`project follow ${session}:`, err));
 			if (moved) console.log(`project ${moved.name}: chat moved to ${moved.id}`);
 		}

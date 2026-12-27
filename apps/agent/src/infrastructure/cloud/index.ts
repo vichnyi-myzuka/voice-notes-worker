@@ -1,15 +1,17 @@
 import { DurableObject } from "cloudflare:workers";
-import { tgSendMessage } from "@voice-notes/core";
+import { safeEqual, tgSendMessage } from "@voice-notes/core";
 import type { ChatEnv, McpEnv } from "../../env";
 import type { OAuthToken } from "@voice-notes/oauth";
 import type { Calendar, CalendarChange, CalendarDetails, CalendarEvent, CalendarRefusal, CloudSessions, CloudThread } from "../../domain/agent";
-import { calendarEvent, calendarEvents, changeCalendarEvent } from "../calendar";
+import { type Watch, calendarEvent, calendarEvents, changeCalendarEvent, watchCalendars, watchDue } from "../calendar";
 import { CALENDAR_EVENTS_SCOPE, CALENDAR_PANEL_SCOPE, CLOUD_SILPO_PATH, calendarLogin, silpoLogin } from "../logins";
 import { SessionImages } from "./images";
+import { Live, type LiveChange } from "./live";
 import { voiceMessage } from "./projects";
 import { isCard, threadMessage } from "./threads";
 import { ApiError, ClaudeAccount, agentStatus, loginReminder, pendingAsk, threadAsk, type AuthStatus, type NewSessionInput, type SavedProject, type SessionEvent, type SessionState, type ThreadState } from "./account";
 
+export type { LiveChange } from "./live";
 export type { AuthStatus, NewSessionInput, RefreshNote, SavedProject, SessionEvent, SessionState } from "./account";
 
 // СПАЙК (docs/cloud-sessions.md): Durable Object хмарних сесій Claude, один екземпляр (`cloud`) на воркер.
@@ -17,7 +19,8 @@ export type { AuthStatus, NewSessionInput, RefreshNote, SavedProject, SessionEve
 // 2. Власний вхід воркера в claude.ai (ClaudeAccount) і звичайні сесії через HTTP API. Токени не покидають DO.
 // 3. Вхід у Сільпо для MCP хмарних сесій (назовні йде лише короткий access-токен для проксі interface/cloud/mcp.ts).
 // 4. Вхід у Google Calendar і події для настінної панелі (токен назовні не йде).
-// 5. Alarm: нагадування власникові в Telegram за REMIND_BEFORE_MS до кінця строку входу.
+// 5. Постійні з'єднання настінної панелі (./live).
+// 6. Alarm: нагадування власникові в Telegram за REMIND_BEFORE_MS до кінця строку входу.
 export type CloudEvent = {
 	type: "fire" | "hook";
 	at: number;
@@ -57,6 +60,12 @@ export interface CloudSilpo {
 	silpoToken(): Promise<string | undefined>;
 }
 
+// Постійне з'єднання настінної панелі: сказати всім, що змінилося, і прийняти нове (after — останній отриманий номер)
+export interface CloudLive {
+	tell(change: LiveChange): Promise<void>;
+	connect(after?: number): Promise<Response>;
+}
+
 // Вхід, зроблений ще до змін подій, дозволу на них не має
 const maySave = (token: OAuthToken) => !!token.scope?.split(" ").includes(CALENDAR_EVENTS_SCOPE);
 
@@ -80,6 +89,23 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	#silpo = silpoLogin(this.ctx.storage, `${CLOUD_SILPO_PATH}callback`);
 	#silpoFresh?: Promise<string | undefined>;
 	#calendar = calendarLogin(this.ctx.storage, { id: this.env.GOOGLE_CLIENT_ID, secret: this.env.GOOGLE_CLIENT_SECRET }, CALENDAR_PANEL_SCOPE);
+
+	#live = new Live(this.ctx.storage, this.ctx);
+
+	// Єдиний запит повз RPC: WebSocket через RPC не передати. Секрет уже перевірив interface/device.
+	async fetch(req: Request): Promise<Response> {
+		if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("not found", { status: 404 });
+		const after = new URL(req.url).searchParams.get("after");
+		return this.#live.connect(after === null ? undefined : Number(after));
+	}
+	tellPanel(change: LiveChange) {
+		return this.#live.tell(change);
+	}
+	// Панель лише слухає; ping обробляє середовище
+	webSocketMessage(): void {}
+	webSocketClose(ws: WebSocket): void {
+		ws.close();
+	}
 
 	async add(event: CloudEvent): Promise<void> {
 		const events = (await this.ctx.storage.get<CloudEvent[]>(KEY)) ?? [];
@@ -213,9 +239,27 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	calendarCallback(code: string, state: string) {
 		return this.#calendar.callback(code, state);
 	}
-	async calendarEvents(from: string, days: number): Promise<CalendarEvent[] | undefined> {
+	// notify — куди Google слати сповіщення про зміни
+	async calendarEvents(from: string, days: number, notify?: string): Promise<CalendarEvent[] | undefined> {
 		const token = await this.#calendar.accessToken();
+		if (token && notify) this.ctx.waitUntil(this.#watchCalendars(token.access, notify).catch((err) => console.error("calendar watch:", err)));
 		return token && calendarEvents(token.access, from, days);
+	}
+	// Канали продовжуємо, поки панель питає про календар: без неї сповіщення нікому не потрібні
+	async #watchCalendars(access: string, address: string): Promise<void> {
+		const now = Date.now();
+		const saved = await this.ctx.storage.get<Watch>("calendar-watch");
+		if (!watchDue(saved, now)) return;
+		const watch = { token: saved?.token ?? crypto.randomUUID(), checked: now, channels: saved?.channels ?? {} };
+		// До запитів: інакше паралельний виклик відкрив би ті самі канали, а перше сповіщення не впізнало б токена
+		await this.ctx.storage.put("calendar-watch", watch);
+		await this.ctx.storage.put("calendar-watch", await watchCalendars(access, address, watch, now));
+	}
+	async calendarNotified(token: string): Promise<boolean> {
+		const saved = await this.ctx.storage.get<Watch>("calendar-watch");
+		if (!saved || !(await safeEqual(token, saved.token))) return false;
+		await this.#live.tell({ type: "calendar" });
+		return true;
 	}
 	async calendarEvent(id: string): Promise<CalendarDetails | CalendarRefusal> {
 		const token = await this.#calendar.accessToken();
@@ -298,13 +342,22 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 	};
 }
 
-// Порт Calendar (domain/agent) поверх DO
-export function cloudCalendar(ns: DurableObjectNamespace<CloudLog>): Calendar {
+export function cloudLive(ns: DurableObjectNamespace<CloudLog>): CloudLive {
 	const stub = ns.get(ns.idFromName("cloud"));
 	return {
-		events: (from, days) => stub.calendarEvents(from, days),
+		tell: (change) => stub.tellPanel(change),
+		connect: (after) => stub.fetch(`https://cloud/live${after === undefined ? "" : `?after=${after}`}`, { headers: { upgrade: "websocket" } }),
+	};
+}
+
+// Порт Calendar (domain/agent) поверх DO
+export function cloudCalendar(ns: DurableObjectNamespace<CloudLog>, notify?: string): Calendar {
+	const stub = ns.get(ns.idFromName("cloud"));
+	return {
+		events: (from, days) => stub.calendarEvents(from, days, notify),
 		event: (id) => stub.calendarEvent(id),
 		change: (id, change) => stub.changeCalendarEvent(id, change),
+		notified: (token) => stub.calendarNotified(token),
 	};
 }
 

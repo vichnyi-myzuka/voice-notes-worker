@@ -5,6 +5,8 @@ import type { Calendar, CalendarChange, CalendarRefusal } from "../../domain/age
 //   GET  /device/calendar/event?id=<id>              → CalendarDetails
 //   POST /device/calendar/event?id=<id>              → тіло CalendarChange у JSON: {ok: true}
 // Відмови однієї події: 404 її нема, 409 її змінили деінде, 422 Google не дозволяє, 428 потрібен новий вхід; збій Google — 502.
+//   POST /device/calendar/changed                    ← сповіщення Google (без тіла): x-goog-channel-token замість x-secret
+export const CALENDAR_NOTIFY_PATH = "/device/calendar/changed";
 export const CALENDAR_DAYS_MAX = 100;
 const TITLE_MAX = 500;
 const PLACE_MAX = 1000;
@@ -35,6 +37,14 @@ function readChange(body: string): CalendarChange | undefined {
 		if (end < start || (end === start && end.length === 10)) return undefined;
 	} else if (title === undefined && place === undefined) return undefined;
 	return { etag, title, place, start, end, series, notify };
+}
+
+export async function calendarNotified(req: Request, calendar: Calendar): Promise<Response> {
+	const token = req.headers.get("x-goog-channel-token") ?? "";
+	if (req.method !== "POST" || !/^[\w-]{16,256}$/.test(token)) return reply({ error: "forbidden" }, 403);
+	// sync — канал щойно відкрито, змін ще нема
+	if (req.headers.get("x-goog-resource-state") === "sync") return reply({ ok: true });
+	return (await calendar.notified?.(token)) ? reply({ ok: true }) : reply({ error: "forbidden" }, 403);
 }
 
 export async function handleCalendar(req: Request, url: URL, calendar: Calendar): Promise<Response> {
