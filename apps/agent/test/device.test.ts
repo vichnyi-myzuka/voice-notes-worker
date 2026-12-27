@@ -136,6 +136,18 @@ describe("HTTP /device/*", () => {
 		expect(body.endsWith("...")).toBe(true);
 	});
 
+	it("format=md: розмітка, рядки й символи лишаються, керівні зникають", async () => {
+		const { deps, sessions } = await setup();
+		const raw = "# План\r\n\n- **перше** «так» 🎉\n- `код`\u0007";
+		sessions.get("sess-aaaa")!.reply = { rev: 3, text: raw };
+		const body = async (query: string) => (await handleDevice(get(`/sessions/sess-aaaa?${query}`), env, deps)).text();
+		expect(await body("format=md")).toBe("3\tworking\t\t\t0\tmd\n# План\n\n- **перше** «так» 🎉\n- `код`");
+		expect(await body("since=3&format=md")).toBe("3\tworking\t\t\t0\tmd");
+		sessions.get("sess-aaaa")!.reply = { rev: 4, text: "ї".repeat(9000) };
+		const long = (await body("since=3&format=md")).split("\n")[1];
+		expect([long.length, long.at(-1)]).toEqual([8000, "…"]);
+	});
+
 	it("невідома сесія й поганий id: 404", async () => {
 		const { deps } = await setup();
 		expect((await handleDevice(get("/sessions/unknown-1"), env, deps)).status).toBe(404);
