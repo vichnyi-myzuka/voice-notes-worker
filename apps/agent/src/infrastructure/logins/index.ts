@@ -42,7 +42,7 @@ export type GoogleClient = { id?: string; secret?: string };
 // MCP-сервер nspady/google-calendar-mcp: звичайний OAuth 2.0 для веб-застосунку (/calendar/login).
 // На відміну від Сільпо, Google не дає динамічної реєстрації: client id і secret беруться з секретів воркера
 // (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET; клієнт у Google Cloud з позначкою «Use this client for an AI-powered agent»).
-export const calendarLogin = (storage: ConstructorParameters<typeof OAuthLogin>[0], client: GoogleClient) =>
+export const calendarLogin = (storage: ConstructorParameters<typeof OAuthLogin>[0], client: GoogleClient, scope = "https://www.googleapis.com/auth/calendar") =>
 	new OAuthLogin(storage, {
 		name: "calendar",
 		key: "calendar",
@@ -50,10 +50,14 @@ export const calendarLogin = (storage: ConstructorParameters<typeof OAuthLogin>[
 		tokenUrl: "https://oauth2.googleapis.com/token",
 		callbackPath: "/calendar/callback",
 		// Те саме право, яке просить сам MCP-сервер (його перевірено з усіма інструментами: календарі, події, вільний час, кольори).
-		scope: "https://www.googleapis.com/auth/calendar",
+		scope,
 		authParams: { access_type: "offline", prompt: "consent" }, // без цього Google не видає refresh_token, а без consent — при повторному вході
 		client,
 	});
+
+// Вхід для настінної панелі (DO CloudLog, лише читання). Адреса повернення та сама, що й у старого агента: вона вже дозволена в Google Cloud.
+export const CALENDAR_LOGIN_PATH = "/calendar/";
+export const CALENDAR_READ_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
 
 // Входи всіх OAuth-сервісів реєстру (Sure входу не має). Сторінка /<сервіс>/login і /<сервіс>/callback однакова для всіх.
 export const mcpLogins = (storage: ConstructorParameters<typeof OAuthLogin>[0], google: GoogleClient): Record<OAuthMcpName, OAuthLogin> => ({

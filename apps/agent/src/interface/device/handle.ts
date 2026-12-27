@@ -1,8 +1,9 @@
 import { safeEqual, type Llm } from "@voice-notes/core";
-import type { AnswerOutcome, Device, DeviceSession, Sessions } from "../../domain/agent";
+import type { AnswerOutcome, Calendar, Device, DeviceSession, Sessions } from "../../domain/agent";
 import { FULL_MAX, REPLY_MAX, TITLE_MAX, display, full } from "../../application/device";
 import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, VOICE_HINT, withDeadline } from "../../application/voice";
 import type { DeviceEnv } from "../../env";
+import { handleCalendar } from "./calendar";
 
 // Диктофон (ESP32, vichnyi-myzuka/recorder) дивиться на сесії агента й відповідає голосом. Cloudflare Access він не вміє, тому
 // /device/* стоїть повз Access (як /shortcut, див. docs/adr/0003-webhooks-bypass-access.md), а захист — секрет у заголовку
@@ -21,6 +22,7 @@ import type { DeviceEnv } from "../../env";
 //   POST /device/sessions/<id>/allow|deny?based_on=<rev> → відповідь на запит дозволу: 200 ok | 409 stale | 422 лише в застосунку | 404
 //   POST /device/sessions/<id>/choose?based_on=<rev>&option=<n> → варіант (з 0) відповіді на питання агента: 200 ok | 409 stale | 422 нема такого | 404
 //   DELETE /device/sessions/<id>                   → 200 ok (видалено, як /delete у Telegram) | 403 це проєкт чи гілка | 404 невідома чи вже видалена
+//   GET  /device/calendar?from=<день>&days=<n>    → події Google Calendar власника, JSON для настінної панелі (./calendar)
 export const DEVICE_PATH = "/device";
 
 // Диктофону доступне й видалення сесії: те саме Sessions.remove, що в /delete, веб-інтерфейсі й кнопках.
@@ -32,11 +34,12 @@ const U32 = /^\d{1,10}$/;
 
 const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 
-export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm }: { agent: DeviceAgent; llm: Llm }): Promise<Response> {
+export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, calendar }: { agent: DeviceAgent; llm: Llm; calendar?: Calendar }): Promise<Response> {
 	if (!env.DEVICE_SECRET) return text("DEVICE_SECRET is not configured", 503);
 	if (!(await safeEqual(req.headers.get("x-secret") ?? "", env.DEVICE_SECRET))) return text("forbidden", 403);
 
 	const url = new URL(req.url);
+	if (calendar && url.pathname === `${DEVICE_PATH}/calendar`) return req.method === "GET" ? handleCalendar(url.searchParams, calendar) : text("method not allowed", 405);
 	if (url.pathname === `${DEVICE_PATH}/sessions`) {
 		if (req.method !== "GET") return text("method not allowed", 405);
 		return text(listing(await agent.deviceSessions()));

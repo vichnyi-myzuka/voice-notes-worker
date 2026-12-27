@@ -169,6 +169,14 @@ export type Device = {
 	deviceResume(id: string, text: string, basedOn: number, typed?: boolean): Promise<ReplyOutcome>;
 };
 
+// Календар власника для настінної панелі. start і end — київський час `2026-12-27T14:30` або день `2026-12-27` для події на весь день
+// (end тоді — наступний день після останнього). color — колір календаря `#rrggbb`.
+export type CalendarEvent = { title: string; start: string; end: string; place?: string; color?: string };
+export type Calendar = {
+	// Події, що зачіпають days днів від from (`YYYY-MM-DD`); undefined — входу в Google немає.
+	events(from: string, days: number): Promise<CalendarEvent[] | undefined>;
+};
+
 // Хмарні сесії Claude: агенти працюють у застосунку Claude (claude.ai/code), воркер лише створює сесії й читає їх для диктофона.
 // Реалізує infrastructure/cloud; id — id сесії Claude (`session_…`). Усе береться з самого Claude, воркер зберігає лише проєкти, id їхніх гілок і останнє прочитане в них.
 export type CloudTask = { text: string; title?: string; repo?: string; branch?: string; model?: string };

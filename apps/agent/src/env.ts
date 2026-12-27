@@ -83,7 +83,7 @@ export interface McpEnv {
 	SURE_ACCESS_CLIENT_SECRET?: string;
 	MCP_ACCESS_AUD?: string; // AUD окремого застосунку Access на шлях /mcp (Managed OAuth); без нього /mcp/* відповідає 503
 	// Клієнт OAuth у Google Cloud (веб-застосунок, redirect `https://<агент>/calendar/callback`)
-	// для входу в Google Calendar (/calendar/login). Без них Календар не підключається. У контейнер не йдуть: туди потрапляє лише короткий access-токен.
+	// для входу в Google Calendar (/calendar/login). Без них Календар не підключається, ні до сесій, ні до настінної панелі. У контейнер не йдуть: туди потрапляє лише короткий access-токен.
 	GOOGLE_CLIENT_ID?: string;
 	GOOGLE_CLIENT_SECRET?: string;
 }
