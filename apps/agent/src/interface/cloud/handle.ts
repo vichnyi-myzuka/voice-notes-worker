@@ -1,7 +1,7 @@
 import { safeEqual, verifyAccess } from "@voice-notes/core";
 import type { AccessEnv, CloudEnv } from "../../env";
-import type { CloudAccountApi, CloudEvent, CloudLogStore, CloudSilpo, NewSessionInput } from "../../infrastructure/cloud";
-import { CLOUD_SILPO_PATH } from "../../infrastructure/logins";
+import type { CloudAccountApi, CloudCalendar, CloudEvent, CloudLogStore, CloudSilpo, NewSessionInput } from "../../infrastructure/cloud";
+import { CALENDAR_LOGIN_PATH, CLOUD_SILPO_PATH } from "../../infrastructure/logins";
 import { handleProjects } from "./projects";
 
 // СПАЙК: хмарні сесії Claude (маршрути claude.ai, див. docs/cloud-sessions.md). Воркер запускає сесію через API-тригер маршруту,
@@ -94,20 +94,40 @@ async function handleAccount(req: Request, url: URL, account: CloudAccountApi, l
 	return null;
 }
 
-// Вхід у Сільпо для хмарних сесій (за Access): GET /api/cloud/silpo/login → сторінка Сільпо → GET /api/cloud/silpo/callback
-async function handleSilpo(url: URL, silpo: CloudSilpo): Promise<Response | null> {
-	const step = url.pathname.slice(CLOUD_SILPO_PATH.length);
+// Входи власника в сервіси (за Access): GET <path>login → сторінка сервісу → GET <path>callback.
+//   /api/cloud/silpo/  Сільпо для хмарних сесій
+//   /calendar/         Google Calendar для настінної панелі (/device/calendar)
+type Login = { path: string; title: string; connected: string; url: (origin: string) => Promise<string>; callback: (code: string, state: string) => Promise<boolean> };
+
+const silpoPages = (silpo: CloudSilpo): Login => ({
+	path: CLOUD_SILPO_PATH,
+	title: "Сільпо",
+	connected: "Сільпо підключено до хмарних сесій.",
+	url: (origin) => silpo.silpoLoginUrl(origin),
+	callback: (code, state) => silpo.silpoCallback(code, state),
+});
+
+const calendarPages = (calendar: CloudCalendar): Login => ({
+	path: CALENDAR_LOGIN_PATH,
+	title: "Google Calendar",
+	connected: "Календар підключено до настінної панелі.",
+	url: (origin) => calendar.calendarLoginUrl(origin),
+	callback: (code, state) => calendar.calendarCallback(code, state),
+});
+
+async function handleLogin(url: URL, login: Login): Promise<Response | null> {
+	const step = url.pathname.slice(login.path.length);
 	const page = (text: string, status: number) =>
-		new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Сільпо</title><p style="font:18px system-ui;margin:2em">${text}</p>`, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+		new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${login.title}</title><p style="font:18px system-ui;margin:2em">${text}</p>`, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 	if (step === "login") {
-		const to = await silpo.silpoLoginUrl(url.origin).catch((err: unknown) => void console.error("silpo login failed:", err));
-		return to ? new Response(null, { status: 302, headers: { location: to, "cache-control": "no-store" } }) : page("⚠️ Сільпо зараз не дає почати вхід. Спробуй пізніше.", 502);
+		const to = await login.url(url.origin).catch((err: unknown) => void console.error(`${login.title} login failed:`, err));
+		return to ? new Response(null, { status: 302, headers: { location: to, "cache-control": "no-store" } }) : page(`⚠️ ${login.title} зараз не дає почати вхід. Спробуй пізніше.`, 502);
 	}
 	if (step !== "callback") return null;
 	const code = url.searchParams.get("code");
 	const state = url.searchParams.get("state");
-	const ok = code && state ? await silpo.silpoCallback(code, state).catch((err: unknown) => (console.error("silpo callback failed:", err), false)) : false;
-	return ok ? page("✅ Сільпо підключено до хмарних сесій. Сторінку можна закрити.", 200) : page(`⚠️ Не вдалося підключити Сільпо. Відкрий ${CLOUD_SILPO_PATH}login ще раз.`, 400);
+	const ok = code && state ? await login.callback(code, state).catch((err: unknown) => (console.error(`${login.title} callback failed:`, err), false)) : false;
+	return ok ? page(`✅ ${login.connected} Сторінку можна закрити.`, 200) : page(`⚠️ Не вдалося підключити ${login.title}. Відкрий ${login.path}login ще раз.`, 400);
 }
 
 function loginPage(authorizeUrl: string): Response {
@@ -124,7 +144,7 @@ function loginPage(authorizeUrl: string): Response {
 
 const escapeAttr = (s: string) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
-export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: CloudLogStore, account?: CloudAccountApi, silpo?: CloudSilpo): Promise<Response> {
+export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: CloudLogStore, account?: CloudAccountApi, silpo?: CloudSilpo, calendar?: CloudCalendar): Promise<Response> {
 	const url = new URL(req.url);
 
 	if (url.pathname === CLOUD_HOOK_PATH) {
@@ -173,8 +193,9 @@ export async function handleCloud(req: Request, env: AccessEnv & CloudEnv, log: 
 
 	if (url.pathname === `${CLOUD_API_PATH}events` && req.method === "GET") return json({ events: await log.list() });
 
-	if (silpo && req.method === "GET" && url.pathname.startsWith(CLOUD_SILPO_PATH)) {
-		const res = await handleSilpo(url, silpo);
+	const login = [silpo && silpoPages(silpo), calendar && calendarPages(calendar)].find((l) => l && url.pathname.startsWith(l.path));
+	if (login && req.method === "GET") {
+		const res = await handleLogin(url, login);
 		if (res) return res;
 	}
 
