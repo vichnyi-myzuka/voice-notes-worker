@@ -1,9 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { tgSendMessage } from "@voice-notes/core";
 import type { ChatEnv, McpEnv } from "../../env";
-import type { Calendar, CalendarEvent, CloudSessions, CloudThread } from "../../domain/agent";
-import { calendarEvents } from "../calendar";
-import { CALENDAR_READ_SCOPE, CLOUD_SILPO_PATH, calendarLogin, silpoLogin } from "../logins";
+import type { OAuthToken } from "@voice-notes/oauth";
+import type { Calendar, CalendarChange, CalendarDetails, CalendarEvent, CalendarRefusal, CloudSessions, CloudThread } from "../../domain/agent";
+import { calendarEvent, calendarEvents, changeCalendarEvent } from "../calendar";
+import { CALENDAR_EVENTS_SCOPE, CALENDAR_PANEL_SCOPE, CLOUD_SILPO_PATH, calendarLogin, silpoLogin } from "../logins";
 import { SessionImages } from "./images";
 import { voiceMessage } from "./projects";
 import { isCard, threadMessage } from "./threads";
@@ -15,7 +16,7 @@ export type { AuthStatus, NewSessionInput, RefreshNote, SavedProject, SessionEve
 // 1. Журнал подій: запуски (маршрут чи API) і хуки `Stop` приходять у різні ізоляти, пам'ять ізолята їх не зводить (хвіст з MAX_EVENTS).
 // 2. Власний вхід воркера в claude.ai (ClaudeAccount) і звичайні сесії через HTTP API. Токени не покидають DO.
 // 3. Вхід у Сільпо для MCP хмарних сесій (назовні йде лише короткий access-токен для проксі interface/cloud/mcp.ts).
-// 4. Вхід у Google Calendar і події для настінної панелі (лише читання; токен назовні не йде).
+// 4. Вхід у Google Calendar і події для настінної панелі (токен назовні не йде).
 // 5. Alarm: нагадування власникові в Telegram за REMIND_BEFORE_MS до кінця строку входу.
 export type CloudEvent = {
 	type: "fire" | "hook";
@@ -56,6 +57,9 @@ export interface CloudSilpo {
 	silpoToken(): Promise<string | undefined>;
 }
 
+// Вхід, зроблений ще до змін подій, дозволу на них не має
+const maySave = (token: OAuthToken) => !!token.scope?.split(" ").includes(CALENDAR_EVENTS_SCOPE);
+
 // Вхід у Google Calendar (сторінка /calendar/login)
 export interface CloudCalendar {
 	calendarLoginUrl(origin: string): Promise<string>;
@@ -75,7 +79,7 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	#images = new SessionImages(this.ctx.storage);
 	#silpo = silpoLogin(this.ctx.storage, `${CLOUD_SILPO_PATH}callback`);
 	#silpoFresh?: Promise<string | undefined>;
-	#calendar = calendarLogin(this.ctx.storage, { id: this.env.GOOGLE_CLIENT_ID, secret: this.env.GOOGLE_CLIENT_SECRET }, CALENDAR_READ_SCOPE);
+	#calendar = calendarLogin(this.ctx.storage, { id: this.env.GOOGLE_CLIENT_ID, secret: this.env.GOOGLE_CLIENT_SECRET }, CALENDAR_PANEL_SCOPE);
 
 	async add(event: CloudEvent): Promise<void> {
 		const events = (await this.ctx.storage.get<CloudEvent[]>(KEY)) ?? [];
@@ -213,6 +217,14 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 		const token = await this.#calendar.accessToken();
 		return token && calendarEvents(token.access, from, days);
 	}
+	async calendarEvent(id: string): Promise<CalendarDetails | CalendarRefusal> {
+		const token = await this.#calendar.accessToken();
+		return token ? calendarEvent(token.access, id, maySave(token)) : "login";
+	}
+	async changeCalendarEvent(id: string, change: CalendarChange): Promise<"ok" | CalendarRefusal> {
+		const token = await this.#calendar.accessToken();
+		return token && maySave(token) ? changeCalendarEvent(token.access, id, change) : "login";
+	}
 
 	async alarm(): Promise<void> {
 		const status = await this.#account.status();
@@ -287,7 +299,14 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 }
 
 // Порт Calendar (domain/agent) поверх DO
-export const cloudCalendar = (ns: DurableObjectNamespace<CloudLog>): Calendar => ({ events: (from, days) => ns.get(ns.idFromName("cloud")).calendarEvents(from, days) });
+export function cloudCalendar(ns: DurableObjectNamespace<CloudLog>): Calendar {
+	const stub = ns.get(ns.idFromName("cloud"));
+	return {
+		events: (from, days) => stub.calendarEvents(from, days),
+		event: (id) => stub.calendarEvent(id),
+		change: (id, change) => stub.changeCalendarEvent(id, change),
+	};
+}
 
 export function cloudLog(ns: DurableObjectNamespace<CloudLog>): CloudLogStore & CloudAccountApi & CloudSilpo & CloudCalendar {
 	const stub = ns.get(ns.idFromName("cloud"));

@@ -1,20 +1,64 @@
-import type { Calendar } from "../../domain/agent";
+import type { Calendar, CalendarChange, CalendarRefusal } from "../../domain/agent";
 
-// GET /device/calendar?from=<YYYY-MM-DD>&days=<n> → JSON {connected, events: [{title, start, end, place?, color?}]} для настінної панелі.
-// Без входу в Google — {connected: false, events: []}. Лише читання.
+// Google Calendar власника для настінної панелі (vichnyi-myzuka/air), JSON:
+//   GET  /device/calendar?from=<YYYY-MM-DD>&days=<n> → {connected, events: [{id, title, start, end, place?, color?}]}; без входу в Google — {connected: false, events: []}
+//   GET  /device/calendar/event?id=<id>              → CalendarDetails
+//   POST /device/calendar/event?id=<id>              → тіло CalendarChange у JSON: {ok: true}
+// Відмови однієї події: 404 її нема, 409 її змінили деінде, 422 Google не дозволяє, 428 потрібен новий вхід; збій Google — 502.
 export const CALENDAR_DAYS_MAX = 100;
+const TITLE_MAX = 500;
+const PLACE_MAX = 1000;
+const ID_MAX = 1500;
+const BODY_MAX = 20_000;
+const REFUSED: Record<CalendarRefusal, number> = { gone: 404, stale: 409, refused: 422, login: 428 };
 
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
 const validDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
+const validMoment = (s: unknown): s is string => typeof s === "string" && validDay(s.slice(0, 10)) && (s.length === 10 || /^T([01]\d|2[0-3]):[0-5]\d$/.test(s.slice(10)));
+const text = (v: unknown, max: number) => v === undefined || (typeof v === "string" && v.length <= max);
+const flag = (v: unknown) => v === undefined || typeof v === "boolean";
 
-export async function handleCalendar(params: URLSearchParams, calendar: Calendar): Promise<Response> {
-	const from = params.get("from") ?? "";
-	const days = Number(params.get("days"));
-	if (!validDay(from) || !Number.isInteger(days) || days < 1 || days > CALENDAR_DAYS_MAX) return reply({ error: "from and days are required" }, 400);
+function readChange(body: string): CalendarChange | undefined {
+	let c: Partial<CalendarChange> | null;
 	try {
-		const events = await calendar.events(from, days);
-		return reply({ connected: !!events, events: events ?? [] });
+		c = JSON.parse(body) as Partial<CalendarChange> | null;
+	} catch {
+		return undefined;
+	}
+	if (!c || typeof c.etag !== "string" || !c.etag) return undefined;
+	if (!text(c.title, TITLE_MAX) || c.title?.trim() === "" || !text(c.place, PLACE_MAX) || !flag(c.series) || !flag(c.notify)) return undefined;
+	const { etag, title, place, start, end, series, notify } = c;
+	if (start !== undefined || end !== undefined) {
+		if (!validMoment(start) || !validMoment(end) || start.length !== end.length) return undefined;
+		// день кінця в події на весь день — наступний після останнього
+		if (end < start || (end === start && end.length === 10)) return undefined;
+	} else if (title === undefined && place === undefined) return undefined;
+	return { etag, title, place, start, end, series, notify };
+}
+
+export async function handleCalendar(req: Request, url: URL, calendar: Calendar): Promise<Response> {
+	const one = url.pathname.endsWith("/event");
+	if (req.method !== "GET" && !(one && req.method === "POST")) return reply({ error: "method not allowed" }, 405);
+	try {
+		if (!one) {
+			const from = url.searchParams.get("from") ?? "";
+			const days = Number(url.searchParams.get("days"));
+			if (!validDay(from) || !Number.isInteger(days) || days < 1 || days > CALENDAR_DAYS_MAX) return reply({ error: "from and days are required" }, 400);
+			const events = await calendar.events(from, days);
+			return reply({ connected: !!events, events: events ?? [] });
+		}
+		const id = url.searchParams.get("id") ?? "";
+		if (!id || id.length > ID_MAX) return reply({ error: "id is required" }, 400);
+		if (req.method === "GET") {
+			const event = await calendar.event(id);
+			return typeof event === "string" ? reply({ error: event }, REFUSED[event]) : reply(event);
+		}
+		const body = await req.text();
+		const change = body.length <= BODY_MAX ? readChange(body) : undefined;
+		if (!change) return reply({ error: "bad change" }, 400);
+		const done = await calendar.change(id, change);
+		return done === "ok" ? reply({ ok: true }) : reply({ error: done }, REFUSED[done]);
 	} catch (err) {
 		console.error("calendar failed:", err);
 		return reply({ error: "calendar failed" }, 502);
