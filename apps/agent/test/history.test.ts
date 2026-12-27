@@ -18,6 +18,7 @@ const says = (n: number, text: string) => event(n, "assistant", [{ type: "text",
 const posts = (n: number, text: string) => event(n, "assistant", [{ type: "tool_use", id: `t${n}`, name: "mcp__hearthbot__post_message", input: { text } }]);
 const wake = (n: number, body: string, trust = "principal", id = `cmsg_${n}`) =>
 	user(n, `<wake reason="mention" current-time="${T(n)}"><project id="chan_1"><thread ts="cmsg_t"><message trigger="true" from="human" trust="${trust}" author="Я" id="${id}" sent-at="${T(n)}">${body}</message></thread></project><system-note>службове</system-note></wake>`);
+const page = (events: ChatEvent[]) => ({ events, ...(events[0] && Number(events[0].sequence_num) > 1 && { older: `before=${events[0].sequence_num}` }) });
 const texts = (events: ChatEvent[], project: boolean) => chatMessages(events, project).map((m) => `${m.me ? "я" : "він"}: ${m.text}`);
 
 describe("історія: розбір подій", () => {
@@ -65,63 +66,76 @@ describe("історія: розбір подій", () => {
 
 describe("історія: зберігання", () => {
 	it("сторінки складаються, повтор і виправлення лишаються одним повідомленням", () => {
-		const first = addRecent(undefined, [wake(1, "раз", "principal", "cmsg_x"), posts(2, "два")], true);
+		const first = addRecent(undefined, page([wake(1, "раз", "principal", "cmsg_x"), posts(2, "два")]), true);
 		expect(first).toMatchObject({ seq: 2, messages: [{ text: "раз" }, { text: "два" }] });
 		expect(first.gap).toBeUndefined();
-		const next = addRecent(first, [posts(2, "два"), wake(3, "раз!", "principal", "cmsg_x")], true);
+		const next = addRecent(first, page([posts(2, "два"), wake(3, "раз!", "principal", "cmsg_x")]), true);
 		expect(next.messages.map((m) => [m.n, m.text])).toEqual([[1, "раз!"], [2, "два"]]);
 	});
 
 	it("прогалина дочитується до збереженого й має межі", () => {
-		const saved = addRecent(undefined, [says(1, "а"), says(2, "б")], false);
-		const late = addRecent(saved, [says(20, "д"), says(21, "е")], false);
-		expect(late.gap).toEqual({ before: "u20", until: 2, pages: 0 });
-		const one = addOlder(late, [says(10, "в"), says(19, "г")], false, Infinity);
-		expect(one.history.gap).toEqual({ before: "u10", until: 2, pages: 1 });
-		const two = addOlder(one.history, [says(2, "б"), says(9, "ґ")], false, one.oldest);
+		const saved = addRecent(undefined, page([says(1, "а"), says(2, "б")]), false);
+		const late = addRecent(saved, page([says(20, "д"), says(21, "е")]), false);
+		expect(late.gap).toEqual({ before: "before=20", until: 2, pages: 0 });
+		const one = addOlder(late, page([says(10, "в"), says(19, "г")]), false, Infinity);
+		expect(one.history.gap).toEqual({ before: "before=10", until: 2, pages: 1 });
+		const two = addOlder(one.history, page([says(2, "б"), says(9, "ґ")]), false, one.oldest);
 		expect(two.history.gap).toBeUndefined();
 		expect(two.history.messages.map((m) => m.text).join("")).toBe("абґвгде");
 		// API віддало те саме чи нічого
-		expect(addOlder(one.history, [says(10, "в")], false, 10).history.gap).toBeUndefined();
-		expect(addOlder(one.history, [], false, 10).history.gap).toBeUndefined();
-		expect(addOlder({ ...one.history, gap: { before: "u10", until: 2, pages: GAP_PAGES - 1 } }, [says(9, "ґ")], false, 10).history.gap).toBeUndefined();
+		expect(addOlder(one.history, page([says(10, "в")]), false, 10).history.gap).toBeUndefined();
+		expect(addOlder(one.history, page([]), false, 10).history.gap).toBeUndefined();
+		expect(addOlder({ ...one.history, gap: { before: "before=10", until: 2, pages: GAP_PAGES - 1 } }, page([says(9, "ґ")]), false, 10).history.gap).toBeUndefined();
 	});
 
 	it("зберігає лише останні повідомлення, довгих менше", () => {
-		const many = addRecent(undefined, Array.from({ length: 100 }, (_, i) => says(i + 1, `${i + 1}`)), false);
+		const many = addRecent(undefined, page(Array.from({ length: 100 }, (_, i) => says(i + 1, `${i + 1}`))), false);
 		expect([many.messages.length, many.messages.at(-1)!.text]).toEqual([KEPT, "100"]);
-		const long = addRecent(undefined, Array.from({ length: 20 }, (_, i) => says(i + 1, "ї".repeat(9000))), false);
+		const long = addRecent(undefined, page(Array.from({ length: 20 }, (_, i) => says(i + 1, "ї".repeat(9000)))), false);
 		expect(long.messages).toHaveLength(7);
 		expect(long.messages[0].text).toHaveLength(8001);
 	});
 
+	it("збережене до дочитування дочитується спочатку", () => {
+		const { v: _, ...old } = addRecent(undefined, page([says(20, "д"), says(21, "е")]), false);
+		const now = addRecent(old, page([says(21, "е"), says(22, "є")]), false);
+		expect([now.gap, now.messages.length]).toEqual([{ before: "before=21", until: 0, pages: 0 }, 3]);
+		expect(addRecent(now, page([says(22, "є")]), false).gap).toEqual(now.gap);
+	});
+
 	it("нова сесія того самого чату продовжує історію", () => {
-		const moved = carried(addRecent(undefined, [posts(500, "старе")], true));
-		expect(addRecent(moved, [posts(1, "нове")], true).messages.map((m) => m.text)).toEqual(["старе", "нове"]);
+		const moved = carried(addRecent(undefined, page([posts(500, "старе")]), true));
+		expect(addRecent(moved, page([posts(1, "нове")]), true).messages.map((m) => m.text)).toEqual(["старе", "нове"]);
 	});
 });
 
 describe("історія: API", () => {
 	const S = "session_01PlainAbcd";
-	function setup(all: ChatEvent[]) {
+	// cursors: чи дає API курсор старішої сторінки
+	function setup(all: ChatEvent[], cursors: boolean) {
 		const map = new Map<string, unknown>([["tokens", { access: "a", refresh: "r", expiresAt: 9e15, scope: "s", obtainedAt: 0 }]]);
 		const storage: Storage = { get: async <T>(k: string) => structuredClone(map.get(k)) as T | undefined, put: async (k, v) => void map.set(k, structuredClone(v)), delete: async (k) => map.delete(k) };
 		const calls: (string | null)[] = [];
 		vi.stubGlobal("fetch", async (url: string) => {
-			const before = new URL(url).searchParams.get("before_id");
+			const q = new URL(url).searchParams;
+			const before = q.get(cursors ? "cursor" : "before_id");
 			calls.push(before);
-			const end = before ? all.findIndex((e) => e.payload!.uuid === before) : all.length;
-			return Response.json({ data: all.slice(Math.max(0, end - 100), end).reverse() });
+			const end = !before ? all.length : cursors ? Number(before.slice(1)) : all.findIndex((e) => e.payload!.uuid === before);
+			const start = Math.max(0, end - 100);
+			return Response.json({ data: all.slice(start, end).reverse(), ...(cursors && { next_cursor: start ? `+${start}` : null }) });
 		});
 		return { account: new ClaudeAccount(storage, () => 1), calls };
 	}
 
-	it("віддає останнє одразу, а давнє дочитує у фоні один раз", async () => {
+	it.each([
+		[true, [null, "+150", "+50"]],
+		[false, [null, "u151", "u51"]],
+	])("віддає останнє одразу, а давнє дочитує у фоні один раз (курсор: %s)", async (cursors, pages) => {
 		const all = Array.from({ length: 250 }, (_, i) => (i % 50 ? user(i + 1, [{ type: "tool_result", content: "x" }]) : says(i + 1, `м${i}`)));
-		const { account, calls } = setup(all);
+		const { account, calls } = setup(all, cursors);
 		expect((await account.chat(S))!.map((m) => m.text)).toEqual(["м150", "м200"]);
 		await account.filling(S);
-		expect(calls).toEqual([null, "u151", "u51"]);
+		expect(calls).toEqual(pages);
 		expect((await account.chat(S))!.map((m) => m.text)).toEqual(["м0", "м50", "м100", "м150", "м200"]);
 		expect(account.filling(S)).toBeUndefined();
 		expect(calls).toHaveLength(4);
