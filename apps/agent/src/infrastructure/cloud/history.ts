@@ -1,4 +1,4 @@
-import type { ChatMessage } from "../../domain/agent";
+import type { ChatMessage, ChatPicture } from "../../domain/agent";
 import { posted, withoutQuote, type ProjectEvent } from "./projects";
 
 // Історія чату для настінної панелі (docs/agent-chat.md, `/chat`): повідомлення власника й відповіді агента з подій сесії Claude.
@@ -6,7 +6,7 @@ import { posted, withoutQuote, type ProjectEvent } from "./projects";
 
 type Payload = NonNullable<ProjectEvent["payload"]> & { uuid?: string; isSynthetic?: boolean; isMeta?: boolean; isCompactSummary?: boolean; parent_tool_use_id?: string | null };
 export type ChatEvent = Omit<ProjectEvent, "payload"> & { payload?: Payload };
-type Block = { type?: string; text?: string; name?: string; input?: Record<string, unknown> };
+type Block = { type?: string; id?: string; text?: string; name?: string; input?: Record<string, unknown> };
 
 // key — id повідомлення в проєкті: воно може прийти кілька разів, зокрема виправлене
 export type SavedMessage = ChatMessage & { key?: string };
@@ -15,7 +15,7 @@ export type Page<E = ChatEvent> = { events: E[]; older?: string };
 // Непрочитане між сторінками: старіша сторінка before (Page.older) і номер until, до якого все вже прочитано
 export type Gap = { before: string; until: number; pages: number };
 // v — версія розбору: збережене старішою версією має пропуски, тож дочитується спочатку
-const VERSION = 3;
+const VERSION = 4;
 export type History = { v?: number; seq: number; messages: SavedMessage[]; gap?: Gap };
 
 export const KEPT = 80;
@@ -66,11 +66,21 @@ function mine(e: ChatEvent, project: boolean): SavedMessage[] {
 // Картка рішення: лише питання, варіанти панель показує кнопками
 const shown = (b: Block) => (b?.type === "tool_use" && b.name?.endsWith("__request_decision") ? (typeof b.input?.question === "string" ? b.input.question.trim() : "") : posted(b));
 
+const PICTURE = /\.(?:png|jpe?g|gif|webp)$/i;
+// Прикріплені до post_message картинки; id той самий, з яким їх надсилає хук (plugins/agent/scripts/pictures.sh)
+function pictures(b: Block): ChatPicture[] {
+	const files = b?.type === "tool_use" && b.id && b.name?.endsWith("__post_message") ? b.input?.attached_outputs : undefined;
+	return Array.isArray(files)
+		? (files as { kind?: string; ref?: unknown }[]).flatMap((f, i) => (f?.kind === "file" && typeof f.ref === "string" && PICTURE.test(f.ref) ? [{ id: `${b.id}.${i}`, name: f.ref.split("/").at(-1)! }] : []))
+		: [];
+}
+
 function theirs(e: ChatEvent, project: boolean): SavedMessage[] {
 	const p = e.payload!;
 	if (p.parent_tool_use_id) return [];
 	const text = (project ? blocks(p.message?.content).map(shown).filter(Boolean).map((t) => withoutQuote(t!)).join("\n\n") : plain(p.message?.content)).trim();
-	return text ? [{ n: seqOf(e), at: seconds(p.timestamp ?? e.created_at), text }] : [];
+	const shots = project ? blocks(p.message?.content).flatMap(pictures) : [];
+	return text || shots.length ? [{ n: seqOf(e), at: seconds(p.timestamp ?? e.created_at), text, ...(shots.length && { pictures: shots }) }] : [];
 }
 
 // Повідомлення з подій; project — чат проєкту чи гілка: там видно лише надіслане інструментом post_message, а не звичайний текст сесії

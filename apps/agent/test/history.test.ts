@@ -58,6 +58,13 @@ describe("історія: розбір подій", () => {
 		expect(got.map((m) => [m.text, m.voice])).toEqual([["Голос", true], ["Набране", undefined], ["Так", undefined]]);
 	});
 
+	it("картинки, прикріплені до повідомлення: id з виклику й місця файлу, решта файлів не рахується", () => {
+		const attached_outputs = [{ kind: "file", ref: "/mnt/project-files/план.md" }, { kind: "file", ref: "/mnt/project-files/pi/Екран 1.PNG" }, { kind: "link", ref: "https://a.dev/x.png" }];
+		const post = event(4, "assistant", [{ type: "tool_use", id: "toolu_01Abcdefgh", name: "mcp__hearthbot__post_message", input: { text: "Ось", attached_outputs } }]);
+		expect(chatMessages([post], true)).toEqual([{ n: 4, at: at(4), text: "Ось", pictures: [{ id: "toolu_01Abcdefgh.1", name: "Екран 1.PNG" }] }]);
+		expect(chatMessages([post], false)).toEqual([]);
+	});
+
 	it("гілка починається словами власника, які передав координатор", () => {
 		const start = `A message from this project’s coordinator session.\n<coordinator-relay>\n&lt;wake reason="spawn"&gt;\n<relay from="coordinator"><cited id="cmsg_a" author="user" name="Я" at="${T(1)}">\n  Додай кнопку\n</cited><cited id="cmsg_c" author="user" at="${T(1)}" where="other-thread">Про інше</cited><cited id="cmsg_b" author="coordinator" at="${T(2)}">Роблю</cited></relay></coordinator-relay>`;
 		expect(chatMessages([user(5, start)], true)).toEqual([{ n: 5, at: at(1), me: true, text: "Додай кнопку", key: "cmsg_a" }]);
