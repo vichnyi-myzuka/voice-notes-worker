@@ -241,10 +241,11 @@ describe("план задач", () => {
 	});
 
 	it("повторення, без дати, а зайве й вигадане відпадає", async () => {
-		expect(await items({ do: "add", text: "Полити квіти", repeat: "every monday", due: "2027-01-04" }, { do: "add", text: "Зарядка", repeat: "every day" }, { do: "add", text: "Колись", due: "none", repeat: "drop table" })).toEqual([
+		expect(await items({ do: "add", text: "Полити квіти", repeat: "every monday", due: "2027-01-04" }, { do: "add", text: "Зарядка", repeat: "every day" }, { do: "add", text: "Колись", due: "none", repeat: "drop table" }, { task: "t2", repeat: "every week" })).toEqual([
 			{ do: "add", text: "Полити квіти", day: "2027-01-04", repeat: "every monday" },
 			{ do: "add", text: "Зарядка", day: "2026-12-28", repeat: "every day" },
 			{ do: "add", text: "Колись" },
+			{ do: "change", task: "72", day: "2026-12-29", time: "10:30", repeat: "every week" },
 		]);
 		expect(await items({ task: "t1", due: "none" })).toEqual([{ do: "change", task: "71", day: "" }]);
 		expect(await items({ task: "t2", due: "2026-12-29T10:30", project: "p1", priority: "normal" }, { task: "t9", text: "x" }, { do: "done", task: "72" }, { do: "add" })).toEqual([]);

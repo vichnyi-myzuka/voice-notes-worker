@@ -36,14 +36,14 @@ const CHANGE = { do: { type: "string", enum: ["add", "change", "done", "delete"]
 
 const at = <T>(list: T[], ref: string | undefined, letter: string): T | undefined => (ref?.startsWith(letter) && /^\d+$/.test(ref.slice(1)) ? list[Number(ref.slice(1)) - 1] : undefined);
 
-function edit(said: Said, projects: TaskProject[], now: string): Edit {
+// first — день, з якого починається повторення, коли власник його не назвав
+function edit(said: Said, projects: TaskProject[], first: string): Edit {
 	const [text, about] = [flat(said.text, 500), flat(said.about, 2000)];
 	const due = moment(said.due);
 	const repeat = /^every[ !][a-z0-9 ,:!-]{1,80}$/i.test(said.repeat ?? "") ? said.repeat : undefined;
 	const priority = PRIORITIES.indexOf(said.priority ?? "");
 	const project = at(projects, said.project, "p")?.id;
-	// повторенню потрібен перший день
-	const day = due?.slice(0, 10) ?? (said.due === "none" ? "" : repeat && said.do === "add" ? now.slice(0, 10) : undefined);
+	const day = due?.slice(0, 10) ?? (repeat ? first : said.due === "none" ? "" : undefined);
 	const time = due && due.length > 10 ? due.slice(11) : undefined;
 	return { ...(text && { text }), ...(about && { about }), ...(day !== undefined && { day }), ...(time && { time }), ...(day && repeat && { repeat }), ...(priority > 0 && { priority }), ...(project && { project }) };
 }
@@ -58,15 +58,15 @@ export async function planTasks(llm: Llm, tasks: OpenTask[], projects: TaskProje
 	if (!answer) return undefined;
 	const used = new Set<string>();
 	const items = answer.changes.flatMap((s): TaskPlanItem[] => {
-		const e = edit(s, projects, now);
-		if (s.do === "add") return e.text ? [{ do: "add", ...e, text: e.text, ...(e.day === "" && { day: undefined }) }] : [];
 		const task = at(tasks, s.task, "t");
+		const e = edit(s, projects, (s.do !== "add" && task?.day) || now.slice(0, 10));
+		if (s.do === "add") return e.text ? [{ do: "add", ...e, text: e.text, ...(e.day === "" && { day: undefined }) }] : [];
 		if (!task || used.has(task.id)) return [];
 		used.add(task.id);
 		if (s.do === "done" || s.do === "delete") return [{ do: s.do, task: task.id }];
 		const same = { text: task.text, day: task.day ?? "", project: task.project, priority: task.priority ?? 1 };
 		// інший день лишає задачі її годину
-		if (e.day && !e.time && task.time && e.day !== task.day) e.time = task.time;
+		if (e.day && !e.time && task.time) e.time = task.time;
 		if (e.day === same.day && (e.time ?? "") === (task.time ?? "") && !e.repeat) {
 			delete e.day;
 			delete e.time;
