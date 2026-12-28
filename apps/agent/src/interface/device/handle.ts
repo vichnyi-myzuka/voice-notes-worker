@@ -5,7 +5,7 @@ import { VOICE_HINT } from "../../application/voice";
 import type { DeviceEnv } from "../../env";
 import type { CloudLive } from "../../infrastructure/cloud";
 import { CALENDAR_NOTIFY_PATH, calendarNotified, handleCalendar } from "./calendar";
-import { CALENDAR_TALK, handleCalendarTalk } from "./calendar-talk";
+import { CALENDAR_TALK, TASKS_TALK, handleCalendarTalk, handleTasksTalk } from "./talk";
 import { hear, readAudio, text } from "./spoken";
 import { TODOIST_NOTIFY_PATH, todoistNotified } from "./todoist";
 import { news, speech, type SpeechAgent } from "./speech";
@@ -33,7 +33,8 @@ import { news, speech, type SpeechAgent } from "./speech";
 //   GET  /device/live[?after=<номер>]             → WebSocket: що змінилося, одразу як це сталося (infrastructure/cloud/live.ts)
 //   GET  /device/calendar?from=<день>&days=<n>    → події Google Calendar власника, JSON для настінної панелі (./calendar)
 //   GET|POST /device/calendar/event?id=<id>       → деталі однієї події та її зміна (./calendar)
-//   POST /device/calendar/voice|plan|apply        → зміна календаря голосом (./calendar-talk)
+//   POST /device/calendar/voice|plan|apply        → зміна календаря голосом (./talk)
+//   POST /device/tasks/voice|plan                 → те саме для задач Todoist (./talk)
 //   GET  /device/news, /device/speech, /device/sessions/<id>/speech → нові повідомлення агентів голосом настінної панелі (./speech)
 export const DEVICE_PATH = "/device";
 
@@ -59,6 +60,7 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, c
 	}
 	if (calendar && (url.pathname === `${DEVICE_PATH}/calendar` || url.pathname === `${DEVICE_PATH}/calendar/event`)) return handleCalendar(req, url, calendar);
 	if (calendar && CALENDAR_TALK.includes(url.pathname)) return handleCalendarTalk(req, url, calendar, llm);
+	if (TASKS_TALK.includes(url.pathname)) return handleTasksTalk(req, url, llm);
 	if (url.pathname === `${DEVICE_PATH}/news`) return req.method === "GET" ? news(agent) : text("method not allowed", 405);
 	if (url.pathname === `${DEVICE_PATH}/speech`) return req.method === "GET" ? speech(agent, voices, url.searchParams) : text("method not allowed", 405);
 	const details = url.searchParams.has("details");

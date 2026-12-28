@@ -3,15 +3,17 @@ import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, withDeadline } from "../../a
 
 export const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 
-export type Audio = { data: ArrayBuffer; type: string };
+// hint — слова, які можуть там бути (поле hint)
+export type Audio = { data: ArrayBuffer; type: string; hint: string };
 
 // Запис із поля audio (multipart); Response — чому його нема
 export async function readAudio(req: Request): Promise<Audio | Response> {
 	if (!(req.headers.get("content-type") ?? "").startsWith("multipart/form-data")) return text("multipart/form-data or text/plain expected", 400);
-	const audio = (await req.formData().catch(() => null))?.get("audio");
+	const form = await req.formData().catch(() => null);
+	const [audio, hint] = [form?.get("audio"), form?.get("hint")];
 	if (!audio || typeof audio === "string") return text("missing audio field", 400);
 	const data = await audio.arrayBuffer();
-	return data.byteLength === 0 ? text("empty audio", 400) : { data, type: audio.type || "audio/ogg" };
+	return data.byteLength === 0 ? text("empty audio", 400) : { data, type: audio.type || "audio/ogg", hint: typeof hint === "string" ? hint.slice(0, 2000) : "" };
 }
 
 export async function hear(llm: Llm, audio: Audio, hint: string): Promise<string | Response> {

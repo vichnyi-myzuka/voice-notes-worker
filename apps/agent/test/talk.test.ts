@@ -1,6 +1,6 @@
 import type { Llm } from "@voice-notes/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { planCalendar } from "../src/application/calendar";
+import { planCalendar, planTasks } from "../src/application/talk";
 import type { Calendar, CalendarDetails, CalendarStep } from "../src/domain/agent";
 import { applyCalendar } from "../src/infrastructure/calendar";
 import { handleDevice } from "../src/interface/device";
@@ -208,5 +208,60 @@ describe("/device/calendar/voice, plan, apply", () => {
 		for (const step of bad) expect((await call("apply", { steps: [step] }, { apply })).status, JSON.stringify(step)).toBe(400);
 		expect((await call("apply", { steps: [] }, { apply })).status).toBe(400);
 		expect(apply).toHaveBeenCalledOnce();
+	});
+});
+
+describe("план задач", () => {
+	const TASKS = [
+		{ id: "71", text: "Оплатити інтернет", project: "home", day: "2026-12-27", priority: 4 },
+		{ id: "72", text: "Стоматолог", project: "home", day: "2026-12-29", time: "10:30" },
+		{ id: "73", text: "Замовити фільтр" },
+	];
+	const PROJECTS = [{ id: "home", name: "Дім" }, { id: "work", name: "Робота" }];
+	const base = { do: "change", task: "", text: "", about: "", due: "", repeat: "", priority: "same", project: "" };
+	const items = async (...changes: object[]) => (await planTasks(model({ changes: changes.map((c) => ({ ...base, ...c })) }).llm, TASKS, PROJECTS, [{ me: true, text: "…" }], NOW))?.items;
+
+	it("модель бачить задачі, проєкти й протерміноване", async () => {
+		const { llm, asked } = model({});
+		expect(await planTasks(llm, TASKS, PROJECTS, [{ me: true, text: "Що там?" }], NOW)).toMatchObject({ items: [], question: expect.any(String) });
+		expect(asked[0]).toContain("t1 | Оплатити інтернет | 2026-12-27 (overdue) | Дім | urgent");
+		expect(asked[0]).toContain("t2 | Стоматолог | 2026-12-29T10:30 | Дім");
+		expect(asked[0]).toContain("p2 | Робота");
+	});
+
+	it("додати, перенести, виконати, видалити", async () => {
+		expect(
+			await items({ do: "add", text: "Купити хліб", due: "2026-12-28T18:00", priority: "high", project: "p1" }, { task: "t2", due: "2026-12-30" }, { do: "done", task: "t1" }, { do: "delete", task: "t3" }),
+		).toEqual([
+			{ do: "add", text: "Купити хліб", day: "2026-12-28", time: "18:00", priority: 3, project: "home" },
+			{ do: "change", task: "72", day: "2026-12-30", time: "10:30" }, // година лишається
+			{ do: "done", task: "71" },
+			{ do: "delete", task: "73" },
+		]);
+	});
+
+	it("повторення, без дати, а зайве й вигадане відпадає", async () => {
+		expect(await items({ do: "add", text: "Полити квіти", repeat: "every monday", due: "2027-01-04" }, { do: "add", text: "Зарядка", repeat: "every day" }, { do: "add", text: "Колись", due: "none", repeat: "drop table" })).toEqual([
+			{ do: "add", text: "Полити квіти", day: "2027-01-04", repeat: "every monday" },
+			{ do: "add", text: "Зарядка", day: "2026-12-28", repeat: "every day" },
+			{ do: "add", text: "Колись" },
+		]);
+		expect(await items({ task: "t1", due: "none" })).toEqual([{ do: "change", task: "71", day: "" }]);
+		expect(await items({ task: "t2", due: "2026-12-29T10:30", project: "p1", priority: "normal" }, { task: "t9", text: "x" }, { do: "done", task: "72" }, { do: "add" })).toEqual([]);
+	});
+
+	it("/device/tasks/voice і plan", async () => {
+		const call = (path: string, body: BodyInit, llm: Llm) => handleDevice(new Request(`https://agent.example/device/tasks/${path}`, { method: "POST", headers: { "x-secret": "s" }, body }), { DEVICE_SECRET: "s" }, { agent: fakeAgent().agent, llm });
+		const form = new FormData();
+		form.set("audio", new File(["RIFF"], "a.wav", { type: "audio/wav" }));
+		form.set("hint", "Стоматолог");
+		const transcribe = vi.fn(async (_a: ArrayBuffer, _t: string, _hint?: string) => "Хліб");
+		expect(await (await call("voice", form, { transcribe } as unknown as Llm)).json()).toEqual({ text: "Хліб" });
+		expect(transcribe.mock.calls[0][2]).toContain("Стоматолог");
+		const { llm } = model({ changes: [{ ...base, do: "done", task: "t1" }] });
+		const body = { talk: [{ me: true, text: "Інтернет оплатив" }], tasks: TASKS, projects: PROJECTS };
+		expect(await (await call("plan", JSON.stringify(body), llm)).json()).toEqual({ items: [{ do: "done", task: "71" }] });
+		for (const bad of [{ ...body, tasks: undefined }, { ...body, tasks: [{ id: 1 }] }, { ...body, projects: [{}] }, { ...body, talk: [] }]) expect((await call("plan", JSON.stringify(bad), llm)).status).toBe(400);
+		expect((await call("plan", JSON.stringify(body), { askJson: async () => null } as unknown as Llm)).status).toBe(502);
 	});
 });

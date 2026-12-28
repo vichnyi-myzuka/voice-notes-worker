@@ -1,19 +1,25 @@
 import type { Llm } from "@voice-notes/core";
-import { type TalkLine, calendarHint, planCalendar } from "../../application/calendar";
+import { type OpenTask, type TalkLine, type TaskProject, calendarHint, planCalendar, planTasks, tasksHint } from "../../application/talk";
 import type { Calendar, CalendarStep } from "../../domain/agent";
 import { parse, readChange, validSpan, validText } from "./calendar";
 import { hear, readAudio, text } from "./spoken";
 
-// Зміна календаря голосом для настінної панелі. Стан розмови тримає панель, воркер нічого не пам'ятає:
+// Зміни голосом (календар, задачі Todoist) для настінної панелі. Стан розмови тримає панель, воркер нічого не пам'ятає:
 //   POST /device/calendar/voice ← multipart з полем audio: {text}, лише розпізнане | 422 порожньо, 502 і 504 не розпізналося
 //   POST /device/calendar/plan  ← {talk: [{me?, text}]}, від найстаршого: CalendarPlan, у календарі ще нічого не змінено | 428 потрібен вхід у Google, 502 збій
 //   POST /device/calendar/apply ← {steps: CalendarStep[]} (з плану або undo з відповіді): {done: CalendarDone[]} у тому ж порядку
+//   POST /device/tasks/voice    ← multipart з полями audio й hint? (назви задач для розпізнавання): те саме, що calendar/voice
+//   POST /device/tasks/plan     ← {talk, tasks: OpenTask[], projects: TaskProject[]}: TaskPlan; зміни в Todoist робить сам шлюз
 const VOICE = "/device/calendar/voice";
 const PLAN = "/device/calendar/plan";
 const APPLY = "/device/calendar/apply";
+const TASKS_VOICE = "/device/tasks/voice";
+const TASKS_PLAN = "/device/tasks/plan";
 export const CALENDAR_TALK = [VOICE, PLAN, APPLY];
+export const TASKS_TALK = [TASKS_VOICE, TASKS_PLAN];
 
-const BODY_MAX = 60_000;
+const BODY_MAX = 200_000;
+const TASKS_MAX = 500;
 const TALK_MAX = 20;
 const LINE_MAX = 4000;
 const STEPS_MAX = 20;
@@ -55,22 +61,45 @@ function readStep(value: unknown): CalendarStep | undefined {
 	}
 }
 
+const optional = (v: unknown, type: "string" | "number") => v === undefined || typeof v === type;
+const readProjects = (list: unknown) => (Array.isArray(list) && list.length <= TASKS_MAX && (list as Partial<TaskProject>[]).every((p) => id(p?.id) && typeof p.name === "string") ? (list as TaskProject[]) : undefined);
+const readTasks = (list: unknown) =>
+	Array.isArray(list) && list.length <= TASKS_MAX && (list as Partial<OpenTask>[]).every((t) => id(t?.id) && typeof t.text === "string" && optional(t.priority, "number") && [t.project, t.day, t.time, t.repeat].every((v) => optional(v, "string"))) ? (list as OpenTask[]) : undefined;
+
 function readSteps(steps: unknown): CalendarStep[] | undefined {
 	if (!Array.isArray(steps) || steps.length === 0 || steps.length > STEPS_MAX) return undefined;
 	const read = steps.map(readStep);
 	return read.every((s) => s !== undefined) ? read : undefined;
 }
 
+async function readBody(req: Request) {
+	const raw = await req.text();
+	return (raw.length <= BODY_MAX ? parse(raw) : undefined) as { talk?: unknown; steps?: unknown; tasks?: unknown; projects?: unknown } | null | undefined;
+}
+
+async function listen(req: Request, llm: Llm, hint: (said: string) => string | Promise<string>): Promise<Response> {
+	const audio = await readAudio(req);
+	if (audio instanceof Response) return audio;
+	const spoken = await hear(llm, audio, await hint(audio.hint));
+	return spoken instanceof Response ? spoken : reply({ text: spoken });
+}
+
+export async function handleTasksTalk(req: Request, url: URL, llm: Llm): Promise<Response> {
+	if (req.method !== "POST") return reply({ error: "method not allowed" }, 405);
+	if (url.pathname === TASKS_VOICE) return listen(req, llm, tasksHint);
+	const body = await readBody(req);
+	const [talk, tasks, projects] = [readTalk(body?.talk), readTasks(body?.tasks), readProjects(body?.projects)];
+	if (!talk || !tasks || !projects) return text("bad talk", 400);
+	const plan = await planTasks(llm, tasks, projects, talk).catch((err: unknown) => console.error("tasks plan failed:", err));
+	return plan ? reply(plan) : reply({ error: "no plan" }, 502);
+}
+
 export async function handleCalendarTalk(req: Request, url: URL, calendar: Calendar, llm: Llm): Promise<Response> {
 	if (req.method !== "POST") return reply({ error: "method not allowed" }, 405);
 	if (url.pathname === VOICE) {
-		const audio = await readAudio(req);
-		if (audio instanceof Response) return audio;
-		const spoken = await hear(llm, audio, await calendarHint(calendar));
-		return spoken instanceof Response ? spoken : reply({ text: spoken });
+		return listen(req, llm, () => calendarHint(calendar));
 	}
-	const raw = await req.text();
-	const body = (raw.length <= BODY_MAX ? parse(raw) : undefined) as { talk?: unknown; steps?: unknown } | null | undefined;
+	const body = await readBody(req);
 	try {
 		if (url.pathname === PLAN) {
 			const talk = readTalk(body?.talk);
