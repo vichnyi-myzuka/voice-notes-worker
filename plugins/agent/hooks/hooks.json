@@ -30,7 +30,7 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/changed.sh\"",
-            "timeout": 30,
+            "timeout": 180,
             "async": true
           }
         ]

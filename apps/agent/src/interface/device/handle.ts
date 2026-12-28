@@ -21,7 +21,8 @@ import { news, speech, type SpeechAgent } from "./speech";
 //        …&format=md                             → для великого екрана (настінна панель): `rev<TAB>стан<TAB>[media]<TAB>[allow|deny]<TAB>N<TAB>md`, N рядків з варіантами,
 //                                                     решта — текст як є: Markdown, рядки, усі символи, до 8000 знаків
 //   GET  /device/sessions/<id>/media               → бінарне тіло PBM (P4) (картинка чи GIF 128x64 з відповіді) | 404
-//   GET  /device/sessions/<id>/chat[?since=<rev>] → JSON для настінної панелі: {rev, messages: [{n, at, me?, voice?, text}]}, від найстаршого; без messages, якщо since = rev
+//   GET  /device/sessions/<id>/chat[?since=<rev>] → JSON для настінної панелі: {rev, messages: [{n, at, me?, voice?, text, pictures?: [{id, name, w?, h?}]}]}, від найстаршого; без messages, якщо since = rev
+//   GET  /device/pictures/<id>                     → файл PNG чи JPEG, прикріплений до повідомлення чату (id з pictures) | 404
 //   POST /device/sessions/<id>/reply?based_on=<rev> → multipart з полем audio: 200 ok | 409 stale | 422 порожньо | 404
 //                                                     або text/plain: набраний текст (настінна панель, vichnyi-myzuka/air), до 2000 знаків; відповіді ті самі, задовгий — 413
 //   POST /device/sessions/<id>/allow|deny?based_on=<rev> → відповідь на запит дозволу: 200 ok | 409 stale | 422 лише в застосунку | 404
@@ -34,7 +35,7 @@ import { news, speech, type SpeechAgent } from "./speech";
 export const DEVICE_PATH = "/device";
 
 // Диктофону доступне й видалення сесії: те саме Sessions.remove, що в /delete, веб-інтерфейсі й кнопках.
-type DeviceAgent = Device & Pick<Sessions, "remove"> & SpeechAgent & { deviceChat?(id: string): Promise<ChatMessage[] | undefined>; deviceProjects?(): Promise<DeviceSession[]>; deviceThreads?(project: string): Promise<DeviceSession[] | undefined>; deviceAnswer?(id: string, allow: boolean, basedOn: number): Promise<AnswerOutcome>; deviceChoose?(id: string, option: number, basedOn: number): Promise<AnswerOutcome> };
+type DeviceAgent = Device & Pick<Sessions, "remove"> & SpeechAgent & { deviceChat?(id: string): Promise<ChatMessage[] | undefined>; devicePicture?(id: string): Promise<Uint8Array | undefined>; deviceProjects?(): Promise<DeviceSession[]>; deviceThreads?(project: string): Promise<DeviceSession[] | undefined>; deviceAnswer?(id: string, allow: boolean, basedOn: number): Promise<AnswerOutcome>; deviceChoose?(id: string, option: number, basedOn: number): Promise<AnswerOutcome> };
 
 const ID = /^[a-z0-9-]{8,64}$/;
 const TYPED_MAX = 2000;
@@ -74,10 +75,13 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, c
 		return threads ? text(listing(threads, details)) : text("unknown project", 404);
 	}
 
+	const picture = url.pathname.match(/^\/device\/pictures\/(toolu_\w{8,60}\.\d{1,2})$/)?.[1];
+	if (picture) return req.method === "GET" ? binary(await agent.devicePicture?.(picture), "no picture") : text("method not allowed", 405);
+
 	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply|\/media|\/speech|\/chat|\/allow|\/deny|\/choose)?$/);
 	if (!route || !ID.test(route[1])) return text("not found", 404);
 	const [, id, sub] = route;
-	if (sub === "/media") return req.method === "GET" ? media(agent, id) : text("method not allowed", 405);
+	if (sub === "/media") return req.method === "GET" ? binary(await agent.deviceMedia(id), "no media") : text("method not allowed", 405);
 	if (sub === "/chat") return req.method === "GET" ? chat(agent, id, url.searchParams.get("since")) : text("method not allowed", 405);
 	if (sub === "/speech") return req.method === "GET" ? speech(agent, voices, url.searchParams, id) : text("method not allowed", 405);
 	if (sub === "/allow" || sub === "/deny") return req.method === "POST" ? decide(agent, id, sub === "/allow", url.searchParams.get("based_on")) : text("method not allowed", 405);
@@ -117,9 +121,8 @@ async function chat(agent: DeviceAgent, id: string, since: string | null): Promi
 	return Response.json(rev === since ? { rev } : { rev, messages }, { headers: { "cache-control": "no-store" } });
 }
 
-async function media(agent: Device, id: string): Promise<Response> {
-	const body = await agent.deviceMedia(id);
-	if (!body) return text("no media", 404);
+function binary(body: Uint8Array | undefined, none: string): Response {
+	if (!body) return text(none, 404);
 	return new Response(body, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store", "content-length": String(body.byteLength) } });
 }
 

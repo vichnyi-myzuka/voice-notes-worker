@@ -7,6 +7,7 @@ import { type Watch, calendarEvent, calendarEvents, changeCalendarEvent, watchCa
 import { CALENDAR_EVENTS_SCOPE, CALENDAR_PANEL_SCOPE, CLOUD_SILPO_PATH, calendarLogin, silpoLogin, todoistLogin } from "../logins";
 import { SessionImages } from "./images";
 import { Live, type LiveChange } from "./live";
+import { ChatPictures } from "./pictures";
 import { voiceMessage } from "./projects";
 import { isCard, threadMessage } from "./threads";
 import { ApiError, ClaudeAccount, agentStatus, loginReminder, pendingAsk, threadAsk, type AuthStatus, type NewSessionInput, type SavedProject, type SessionEvent, type SessionState, type ThreadState } from "./account";
@@ -92,6 +93,7 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	});
 
 	#images = new SessionImages(this.ctx.storage);
+	#pictures = new ChatPictures(this.ctx.storage);
 	#silpo = silpoLogin(this.ctx.storage, `${CLOUD_SILPO_PATH}callback`);
 	#silpoFresh?: Promise<string | undefined>;
 	#calendar = calendarLogin(this.ctx.storage, { id: this.env.GOOGLE_CLIENT_ID, secret: this.env.GOOGLE_CLIENT_SECRET }, CALENDAR_PANEL_SCOPE);
@@ -191,10 +193,10 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 		return this.#account.projectPost(id);
 	}
 	async chat(id: string) {
-		const messages = await this.#account.chat(id);
+		const [messages, sizes] = await Promise.all([this.#account.chat(id), this.#pictures.sizes()]);
 		const filling = this.#account.filling(id);
 		if (filling) this.ctx.waitUntil(filling);
-		return messages;
+		return messages?.map((m) => (m.pictures ? { ...m, pictures: m.pictures.map((p) => ({ ...p, ...sizes.get(p.id) })) } : m));
 	}
 	threads(project: string, cached: boolean) {
 		return this.#account.threads(project, cached);
@@ -229,6 +231,12 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 	}
 	image(sessionId: string) {
 		return this.#images.get(sessionId);
+	}
+	savePicture(id: string, bytes: Uint8Array) {
+		return this.#pictures.save(id, bytes);
+	}
+	picture(id: string) {
+		return this.#pictures.get(id);
 	}
 
 	silpoLoginUrl(origin: string) {
@@ -360,6 +368,8 @@ export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessio
 		archive: (id) => stub.archive(id),
 		saveImage: (id, media) => stub.saveImage(id, media),
 		image: (id) => stub.image(id),
+		savePicture: (id, bytes) => stub.savePicture(id, bytes),
+		picture: (id) => stub.picture(id),
 	};
 }
 

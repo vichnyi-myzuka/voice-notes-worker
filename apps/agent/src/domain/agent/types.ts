@@ -209,7 +209,9 @@ export type CloudTask = { text: string; title?: string; repo?: string; branch?: 
 export type CloudAsk = { requestId: string; text: string; allowable: boolean; question?: { step: number; options: string[] } };
 export type CloudSessionInfo = { id: string; title: string; status: AgentStatus; asks?: boolean; ask?: CloudAsk; at?: string; line?: string; prs?: number[] };
 // Повідомлення чату: n — порядок (росте), at — секунди від epoch, me — від власника, voice — сказане в диктофон чи на панелі
-export type ChatMessage = { n: number; at: number; me?: true; voice?: true; text: string };
+// Картинка, прикріплена до повідомлення; без розміру — у воркера її нема (надіслана до появи хука, завелика чи не PNG/JPEG)
+export type ChatPicture = { id: string; name: string; w?: number; h?: number };
+export type ChatMessage = { n: number; at: number; me?: true; voice?: true; text: string; pictures?: ChatPicture[] };
 // Гілка проєкту claude.ai. ask — запит дозволу або картка рішення; post — останнє повідомлення Claude в гілці; done — роботу завершено.
 export type CloudThread = CloudSessionInfo & { post?: { rev: number; text: string }; done: boolean };
 export type CloudSessions = {
@@ -243,6 +245,9 @@ export type CloudSessions = {
 	// Картинка, яку сесія сама надіслала для диктофона (тіло PBM); зберігається лише остання і не довше доби
 	saveImage(id: string, media: Uint8Array): Promise<void>;
 	image(id: string): Promise<Uint8Array | undefined>;
+	// Картинка, прикріплена до повідомлення (ChatPicture): файл PNG чи JPEG як є; false — інший формат
+	savePicture(id: string, bytes: Uint8Array): Promise<boolean>;
+	picture(id: string): Promise<Uint8Array | undefined>;
 };
 
 // Усе разом: те, що реалізує адаптер (infrastructure/container). Обробники беруть лише потрібну частину.

@@ -152,6 +152,10 @@ export class CloudDevice implements DevicePort {
 		return found && this.deps.cloud.chat(found.id);
 	}
 
+	async devicePicture(id: string): Promise<Uint8Array | undefined> {
+		return this.deps.cloud.picture(id);
+	}
+
 	async deviceMedia(deviceId: string): Promise<Uint8Array | undefined> {
 		const seen = await this.look(deviceId);
 		if (!seen?.last) return undefined;
