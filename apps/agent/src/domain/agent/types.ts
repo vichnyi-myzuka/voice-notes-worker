@@ -179,6 +179,8 @@ export type Calendar = {
 	events(from: string, days: number): Promise<CalendarEvent[] | undefined>;
 	event(id: string): Promise<CalendarDetails | CalendarRefusal>;
 	change(id: string, change: CalendarChange): Promise<"ok" | CalendarRefusal>;
+	// Кілька змін підряд; відповідей стільки ж, у тому ж порядку
+	apply(steps: CalendarStep[]): Promise<CalendarDone[]>;
 	notified?(token: string): Promise<boolean>; // сповіщення Google, що календар змінився; false — чужий токен
 };
 export type CalendarDetails = CalendarEvent & {
@@ -193,6 +195,31 @@ export type CalendarDetails = CalendarEvent & {
 export type CalendarChange = { etag: string; title?: string; place?: string; start?: string; end?: string; series?: boolean; notify?: boolean };
 // login — нема входу чи дозволу на зміну; gone — події нема; stale — її змінили; refused — Google цього не дозволяє
 export type CalendarRefusal = "login" | "gone" | "stale" | "refused";
+export type CalendarRepeat = "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
+// Одна зміна календаря: з надиктованого плану або скасування такої зміни. add іде в основний календар з id, який ми придумали самі:
+// повтор того самого запиту другої події не створить. restore — повернути видалену.
+export type CalendarStep =
+	| { do: "add"; id: string; title: string; start: string; end: string; place?: string; repeat?: CalendarRepeat }
+	| ({ do: "change"; id: string } & CalendarChange)
+	| { do: "delete"; id: string; etag?: string; series?: boolean; notify?: boolean }
+	| { do: "restore"; id: string; notify?: boolean };
+export type CalendarDone = { result: "ok" | "failed" | CalendarRefusal; undo?: CalendarStep };
+// Що вийшло з надиктованого, для екрана. step панель не розбирає, а повертає як є; з problem зміну зробити не можна.
+export type CalendarPlanItem = {
+	kind: "add" | "change" | "delete";
+	title: string;
+	start: string;
+	end: string;
+	place?: string;
+	color?: string;
+	was?: { title: string; start: string; end: string; place?: string };
+	repeat?: string;
+	series?: boolean;
+	guests?: string[]; // отримають лист
+	step?: CalendarStep;
+	problem?: string;
+};
+export type CalendarPlan = { items: CalendarPlanItem[]; question?: string; options?: string[] };
 
 // Для голосу настінної панелі: останнє повідомлення чату проєкту чи гілки (project — id проєкту, у чату той самий, що й id)
 export type DeviceNews = { id: string; rev: number; project: string; title: string };

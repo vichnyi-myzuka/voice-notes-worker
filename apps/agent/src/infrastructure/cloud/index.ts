@@ -2,8 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import { safeEqual, tgSendMessage } from "@voice-notes/core";
 import type { ChatEnv, McpEnv } from "../../env";
 import type { OAuthToken } from "@voice-notes/oauth";
-import type { Calendar, CalendarChange, CalendarDetails, CalendarEvent, CalendarRefusal, CloudSessions, CloudThread } from "../../domain/agent";
-import { type Watch, calendarEvent, calendarEvents, changeCalendarEvent, watchCalendars, watchDue } from "../calendar";
+import type { Calendar, CalendarChange, CalendarDetails, CalendarDone, CalendarEvent, CalendarRefusal, CalendarStep, CloudSessions, CloudThread } from "../../domain/agent";
+import { type Watch, applyCalendar, calendarEvent, calendarEvents, changeCalendarEvent, watchCalendars, watchDue } from "../calendar";
 import { CALENDAR_EVENTS_SCOPE, CALENDAR_PANEL_SCOPE, CLOUD_SILPO_PATH, calendarLogin, silpoLogin, todoistLogin } from "../logins";
 import { SessionImages } from "./images";
 import { Live, type LiveChange } from "./live";
@@ -297,6 +297,10 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 		const token = await this.#calendar.accessToken();
 		return token && maySave(token) ? changeCalendarEvent(token.access, id, change) : "login";
 	}
+	async applyCalendar(steps: CalendarStep[]): Promise<CalendarDone[]> {
+		const token = await this.#calendar.accessToken();
+		return token && maySave(token) ? applyCalendar(token.access, steps) : steps.map(() => ({ result: "login" as const }));
+	}
 
 	async alarm(): Promise<void> {
 		const status = await this.#account.status();
@@ -388,6 +392,7 @@ export function cloudCalendar(ns: DurableObjectNamespace<CloudLog>, notify?: str
 		events: (from, days) => stub.calendarEvents(from, days, notify),
 		event: (id) => stub.calendarEvent(id),
 		change: (id, change) => stub.changeCalendarEvent(id, change),
+		apply: (steps) => stub.applyCalendar(steps),
 		notified: (token) => stub.calendarNotified(token),
 	};
 }

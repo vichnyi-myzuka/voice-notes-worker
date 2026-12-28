@@ -1,6 +1,6 @@
 // Одна подія Google Calendar: деталі для настінної панелі й зміна назви, місця й часу.
-// Інтерфейс: calendarEvent, changeCalendarEvent. Подію називає id зі списку подій: `<календар>/<подія>`.
-import type { CalendarChange, CalendarDetails, CalendarRefusal } from "../../domain/agent";
+// Інтерфейс: calendarEvent, changeCalendarEvent (saveCalendarEvent — вона ж, але каже, як повернути). Подію називає id зі списку подій: `<календар>/<подія>`.
+import type { CalendarChange, CalendarDetails, CalendarRefusal, CalendarStep } from "../../domain/agent";
 import { eventColor } from "./colors";
 import { CALENDAR_TIME_ZONE, CalendarError, type Moment, type Raw, calendarLabels, google, local } from "./google";
 import { repeatWords } from "./repeat";
@@ -10,7 +10,7 @@ const DESCRIPTION_MAX = 4000;
 const GUESTS_MAX = 50;
 const REPLIES = { accepted: "yes", declined: "no", tentative: "maybe" } as const;
 
-function paths(id: string): { calendar: string; calendarId: string; event: string } | undefined {
+export function paths(id: string): { calendar: string; calendarId: string; event: string } | undefined {
 	const at = id.lastIndexOf("/");
 	const [calendarId, event] = [id.slice(0, at), id.slice(at + 1)];
 	// «.» і «..» encodeURIComponent лишає, а URL з'їв би
@@ -31,7 +31,7 @@ const plain = (html: string) =>
 		.trim();
 const cut = (s: string, max: number) => Array.from(s).slice(0, max).join("");
 
-function refusal(err: unknown): CalendarRefusal {
+export function refusal(err: unknown): CalendarRefusal {
 	if (!(err instanceof CalendarError)) throw err;
 	if (err.status === 404 || err.status === 410) return "gone";
 	if (err.status === 412) return "stale";
@@ -82,7 +82,7 @@ export async function calendarEvent(token: string, id: string, maySave: boolean)
 }
 
 // Час для Google. Зайве поле — null: інакше подія на весь день, що стала годинною, мала б і день, і час.
-const moment = (s: string): Moment => (s.length === 10 ? { date: s, dateTime: null, timeZone: null } : { date: null, dateTime: `${s}:00`, timeZone: CALENDAR_TIME_ZONE });
+export const moment = (s: string): Moment => (s.length === 10 ? { date: s, dateTime: null, timeZone: null } : { date: null, dateTime: `${s}:00`, timeZone: CALENDAR_TIME_ZONE });
 
 // Час без зони: рахуємо з ним, як зі стрілками годинника
 const wall = (s: string) => Date.parse(s.length === 10 ? `${s}T00:00Z` : `${s}Z`);
@@ -97,6 +97,11 @@ function seriesTimes(master: Raw, start: string, end: string): { start: string; 
 }
 
 export async function changeCalendarEvent(token: string, id: string, change: CalendarChange): Promise<"ok" | CalendarRefusal> {
+	const saved = await saveCalendarEvent(token, id, change);
+	return typeof saved === "string" ? saved : "ok";
+}
+
+export async function saveCalendarEvent(token: string, id: string, change: CalendarChange): Promise<{ undo: CalendarStep } | CalendarRefusal> {
 	const at = paths(id);
 	if (!at) return "gone";
 	const url = (event: string) => `/calendars/${at.calendar}/events/${event}`;
@@ -104,6 +109,7 @@ export async function changeCalendarEvent(token: string, id: string, change: Cal
 		const e = await google<Raw>(token, url(at.event));
 		if (e.status === "cancelled") return "gone";
 		if (e.etag !== change.etag) return "stale";
+		let old = e;
 		let [target, etag, times] = [at.event, change.etag, change.start && change.end ? { start: change.start, end: change.end } : undefined];
 		if (change.series) {
 			if (!e.recurringEventId) return "refused";
@@ -113,14 +119,26 @@ export async function changeCalendarEvent(token: string, id: string, change: Cal
 			times = times && seriesTimes(master, times.start, times.end);
 			if (change.start && !times) return "refused";
 			etag = master.etag ?? "";
+			old = master;
 		}
 		const body = {
 			...(change.title !== undefined && { summary: change.title }),
 			...(change.place !== undefined && { location: change.place }),
 			...(times && { start: moment(times.start), end: moment(times.end) }),
 		};
-		await google(token, url(target), { sendUpdates: change.notify ? "all" : "none" }, { body, etag });
-		return "ok";
+		const now = await google<Raw>(token, url(target), { sendUpdates: change.notify ? "all" : "none" }, { body, etag });
+		const [start, end] = [local(old.start), local(old.end)];
+		return {
+			undo: {
+				do: "change",
+				id: `${at.calendarId}/${decodeURIComponent(target)}`, // серію повертає її перша подія
+				etag: now.etag ?? "",
+				...(change.title !== undefined && { title: old.summary ?? "" }),
+				...(change.place !== undefined && { place: old.location ?? "" }),
+				...(times && start && end && { start, end }),
+				...(change.notify && { notify: true }),
+			},
+		};
 	} catch (err) {
 		return refusal(err);
 	}

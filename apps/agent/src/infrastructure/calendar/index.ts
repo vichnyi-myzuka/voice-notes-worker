@@ -4,6 +4,7 @@ import type { CalendarEvent } from "../../domain/agent";
 import { eventColor } from "./colors";
 import { CALENDAR_TIME_ZONE, CalendarError, type Raw, calendarLabels, local, pages, shownCalendars } from "./google";
 
+export { applyCalendar } from "./apply";
 export { calendarEvent, changeCalendarEvent } from "./event";
 export { type Watch, watchCalendars, watchDue } from "./watch";
 
