@@ -21,6 +21,12 @@ export function fromDeviceId(deviceId: string): string | undefined {
 	return /^[A-Za-z0-9]{8,40}$/.test(raw) ? `${PREFIX}${raw}` : undefined;
 }
 
+// Другий рядок у списку панелі: запитання, підсумок від Claude або початок останнього повідомлення
+const listed = ({ at, line, prs, ask, post }: CloudSessionInfo & Pick<CloudThread, "post">) => {
+	const said = ask?.text.split(/ 1\) | --- /)[0] || line || post?.text;
+	return { ...(at && { at }), ...(said && { line: said }), ...(prs && { prs }) };
+};
+
 const imageUrl = (text: string) => extractImages(text).images.find((image) => /^https:\/\//i.test(image.source))?.source;
 
 // Запит дозволу має власний rev (хеш request_id, старший біт відділяє його від номерів подій): диктофон бачить його як новий текст,
@@ -52,7 +58,7 @@ export class CloudDevice implements DevicePort {
 
 	async deviceSessions(): Promise<DeviceSession[]> {
 		const sessions = await this.deps.cloud.list(DEVICE_SESSIONS_MAX);
-		return sessions.map((s) => ({ id: toDeviceId(s.id), status: s.status, title: s.title, ...(s.asks && { asks: true }) }));
+		return sessions.map((s) => ({ id: toDeviceId(s.id), status: s.status, title: s.title, ...(s.asks && { asks: true }), ...listed(s) }));
 	}
 
 	// Проєкти в порядку додавання. У переліку проєкт працює, якщо працює його чат чи хоч одна гілка; ask — коли питає сам чат або,
@@ -78,8 +84,8 @@ export class CloudDevice implements DevicePort {
 		const order = (t: CloudThread) => (t.asks ? 0 : t.done ? 2 : 1);
 		const sorted = [...threads].sort((a, b) => order(a) - order(b) || (b.at ?? "").localeCompare(a.at ?? ""));
 		return [
-			{ id: toDeviceId(id), status: chat?.status ?? "stopped", title: "Project chat", ...(chat?.ask && { asks: true }) },
-			...sorted.map((t) => ({ id: toDeviceId(t.id), status: t.status, title: t.title, ...(t.asks && { asks: true }) })),
+			{ id: toDeviceId(id), status: chat?.status ?? "stopped", title: "Project chat", ...(chat?.ask && { asks: true }), ...(chat && listed(chat)) },
+			...sorted.map((t) => ({ id: toDeviceId(t.id), status: t.status, title: t.title, ...(t.asks && { asks: true }), ...listed(t) })),
 		];
 	}
 
