@@ -4,7 +4,7 @@
 import type { AgentStatus, ChatMessage, CloudAsk } from "../../domain/agent";
 import { addOlder, addRecent, carried, pullsIn, type ChatEvent, type History, type Page } from "./history";
 import { coordinatorId, lastPost, projectName, type ProjectEvent, type ProjectPost } from "./projects";
-import { advance, cardMessage, cardNote, cardRequestId, newest, threadIds, threadNotes, type Mark, type ThreadLog, type ThreadNotes } from "./threads";
+import { REMOTE_TITLE, advance, cardMessage, cardNote, cardRequestId, newest, threadIds, threadNotes, type Mark, type ThreadLog, type ThreadNotes } from "./threads";
 
 // Константи CLI (`claude`): клієнт OAuth, сторінка входу claude.ai, обмін і оновлення токена, сторінка з кодом для ручного вставлення
 export const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -514,7 +514,9 @@ export class ClaudeAccount {
 			this.#recheck(project, [...resolved]);
 			const shown = ids.filter((id) => !resolved.has(id)).slice(0, THREADS_SHOWN);
 			const read = await Promise.all(shown.map((id) => this.#readThread(id, false).catch((err: unknown) => void console.error(`thread ${id}:`, err))));
-			const threads = read.filter((t, i): t is ThreadState => !!t && t.state.status !== "archived" && !newest(marks.get(shown[i]), t.log.mark)?.resolved);
+			const remote = new Set(shown.filter((_, i) => read[i]?.state.title === REMOTE_TITLE));
+			if (remote.size) await this.storage.put(`threads:${project}`, (await this.#threadIds(project)).filter((id) => !remote.has(id)));
+			const threads = read.filter((t, i): t is ThreadState => !!t && !remote.has(shown[i]) && t.state.status !== "archived" && !newest(marks.get(shown[i]), t.log.mark)?.resolved);
 			this.#threads.set(project, { at: this.now(), threads });
 			return threads;
 		} catch (err) {
