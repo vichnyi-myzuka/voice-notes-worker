@@ -12,6 +12,12 @@ const newestFirst = (events: ProjectEvent[]) => [...events].sort((a, b) => seq(b
 
 // Результати інструментів (start_thread, list_threads): `"session_id":"cse_…",…,"thread_id":"cmsg_…"` в одному об'єкті
 const IN_RESULT = /"session_id":\s*"(?:cse|session)_(\w+)"[^{}]*"thread_id":\s*"cmsg_/g;
+// remote_control_status теж ставить session_id поруч із thread_id, але це сесія Remote Control на комп'ютері власника, яку запустила гілка.
+// Такий об'єкт видно за environment_id: у переліках гілок його нема.
+const REMOTE = /\{[^{}]*"environment_id":[^{}]*/g;
+const withoutRemote = (text: string) => text.replace(REMOTE, "");
+// Назва таких сесій: за нею прибираємо ті, що потрапили в збережене раніше
+export const REMOTE_TITLE = "Local session (from a project)";
 // Пробудження координатора: сама гілка або автор повідомлення в ній. Чужий текст там екранований, тож лапок і дужок не підробить.
 const IN_WAKE = /<thread [^>]*\bsession_id="(?:cse|session)_(\w+)"|<message [^>]*\bfrom="agent"[^>]*\bauthor-id="(?:cse|session)_(\w+)"/g;
 
@@ -21,7 +27,7 @@ export function threadIds(events: ProjectEvent[], coordinator: string): string[]
 	for (const e of newestFirst(events)) {
 		if (e.payload?.type !== "user") continue;
 		const content = e.payload.message?.content;
-		const found = [...list(content).filter((b) => b?.type === "tool_result").flatMap((b) => [...plain(b.content).matchAll(IN_RESULT)]), ...plain(content).matchAll(IN_WAKE)];
+		const found = [...list(content).filter((b) => b?.type === "tool_result").flatMap((b) => [...withoutRemote(plain(b.content)).matchAll(IN_RESULT)]), ...plain(content).matchAll(IN_WAKE)];
 		for (const m of found) ids.add(`session_${m[1] ?? m[2]}`);
 	}
 	ids.delete(coordinator);
@@ -70,7 +76,7 @@ export function threadNotes(events: ProjectEvent[], saved: ThreadNotes = {}, own
 				if (m) note(m[1], m[2] === "true", (m[2] === "true" && seconds(m[3])) || clock);
 			}
 			if (own) continue;
-			for (const [, resolved, at, id, key] of text.matchAll(LISTED)) {
+			for (const [, resolved, at, id, key] of withoutRemote(text).matchAll(LISTED)) {
 				notes[key] = { ...notes[key], id: `session_${id}` };
 				if (call === "list_threads") note(key, resolved === "true", (resolved === "true" && seconds(at)) || clock);
 			}

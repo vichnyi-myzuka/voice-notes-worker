@@ -32,6 +32,13 @@ describe("гілки: розбір подій", () => {
 		expect(threadIds([wake, ...noise, started, listed], P)).toEqual([C, A, B]);
 	});
 
+	it("сесія Remote Control з remote_control_status — не гілка й не підміняє сесію своєї гілки", () => {
+		const status = result(9, "r", `{"sessions":[{"state":"active","environment_id":"env_1","running":true,"session_id":"${cse(C)}","connected":true,"thread_id":"cmsg_1","note":"Its last turn ended"}],"note":"Other threads"}`);
+		const listed = result(3, "y", `{"sessions":[{"resolved":true,"resolved_at":"2026-12-28T09:49:24Z","session_id":"${cse(A)}","state":"done","thread_id":"cmsg_1"}],"total":1}`);
+		expect(threadIds([status, listed], P)).toEqual([A]);
+		expect(threadNotes([status, listed, tool(2, "list_threads", {}, "y")])).toMatchObject({ cmsg_1: { id: A, mark: { resolved: true } } });
+	});
+
 	it("картка відкрита, доки її не закрили в застосунку, сам Claude чи відповідь з диктофона", () => {
 		const open = card(10, "cmsg_c1");
 		const log = advance(undefined, open);
@@ -124,6 +131,15 @@ describe("гілки: сховище й API", () => {
 		expect((await s.account.threads(P)).map((t) => t.state.id)).toEqual([A]);
 		await s.account.removeProject(P);
 		expect([...s.map.keys()].filter((k) => k.startsWith("thread"))).toEqual([]);
+	});
+
+	it("сесія Remote Control, збережена раніше, зникає з переліку й зі сховища", async () => {
+		const s = setup();
+		s.map.set(`threads:${P}`, [B, A]);
+		s.states[A] = { status_bucket: "working" };
+		s.states[B] = { status_bucket: "blocked", title: "Local session (from a project)" };
+		expect((await s.account.threads(P)).map((t) => t.state.id)).toEqual([A]);
+		expect(s.map.get(`threads:${P}`)).toEqual([A]);
 	});
 
 	it("завершені не показуються й не займають місця, а відкрита знову повертається", async () => {
