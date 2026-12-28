@@ -144,8 +144,9 @@ export type McpLogin = {
 };
 
 // Диктофон (/device/*): список активних сесій, остання відповідь агента й голосова відповідь. Контейнер, що спить, не будиться.
-// asks: сесія чекає дозволу власника.
-export type DeviceSession = { id: string; status: AgentStatus; title: string; asks?: boolean };
+// asks: сесія чекає дозволу власника. Для списку настінної панелі: at — коли щось сталося востаннє, line — що саме одним рядком,
+// prs — номери пул-реквестів, про які писав агент, найновіший перший.
+export type DeviceSession = { id: string; status: AgentStatus; title: string; asks?: boolean; at?: string; line?: string; prs?: number[] };
 // rev: лічильник відповідей агента, що лише росте й змінюється також коли текст поточної відповіді виріс; рівність rev — «текст не змінився».
 // media: до відповіді є картинка чи GIF для диктофона (GET /device/sessions/<id>/media).
 // ask: замість відповіді показано запит дозволу (text і rev — його): "allow" — можна дозволити чи відхилити, "deny" — лише відхилити
@@ -206,11 +207,11 @@ export type CloudTask = { text: string; title?: string; repo?: string; branch?: 
 // question: це питання агента з варіантами, на нього відповідають номером варіанта чи словами (answerQuestion). Кілька питань одного
 // запиту йдуть по черзі, step — номер поточного.
 export type CloudAsk = { requestId: string; text: string; allowable: boolean; question?: { step: number; options: string[] } };
-export type CloudSessionInfo = { id: string; title: string; status: AgentStatus; asks?: boolean; ask?: CloudAsk };
+export type CloudSessionInfo = { id: string; title: string; status: AgentStatus; asks?: boolean; ask?: CloudAsk; at?: string; line?: string; prs?: number[] };
 // Повідомлення чату: n — порядок (росте), at — секунди від epoch, me — від власника, voice — сказане в диктофон чи на панелі
 export type ChatMessage = { n: number; at: number; me?: true; voice?: true; text: string };
 // Гілка проєкту claude.ai. ask — запит дозволу або картка рішення; post — останнє повідомлення Claude в гілці; done — роботу завершено.
-export type CloudThread = CloudSessionInfo & { post?: { rev: number; text: string }; done: boolean; at?: string };
+export type CloudThread = CloudSessionInfo & { post?: { rev: number; text: string }; done: boolean };
 export type CloudSessions = {
 	create(task: CloudTask): Promise<{ id?: string; url?: string }>;
 	// Найновіші першими, без архівованих

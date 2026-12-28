@@ -326,10 +326,10 @@ export class CloudLog extends DurableObject<Pick<ChatEnv, "BOT_TOKEN" | "NOTES_B
 // Порт CloudSessions (domain/agent) поверх DO
 export function cloudSessions(ns: DurableObjectNamespace<CloudLog>): CloudSessions {
 	const stub = ns.get(ns.idFromName("cloud"));
-	const info = (s: SessionState) => ({ id: s.id ?? "", title: s.title || s.id || "", status: agentStatus(s), ...(s.bucket === "blocked" && { asks: true }) });
+	const info = (s: SessionState) => ({ id: s.id ?? "", title: s.title || s.id || "", status: agentStatus(s), ...(s.bucket === "blocked" && { asks: true }), ...(s.lastEventAt && { at: s.lastEventAt }), ...(s.line && { line: s.line }) });
 	const thread = (t: ThreadState): CloudThread => {
 		const ask = threadAsk(t);
-		return { ...info(t.state), asks: !!ask || t.state.bucket === "blocked", ...(ask && { ask }), ...(t.log.post && { post: t.log.post }), done: t.state.bucket === "completed", at: t.state.lastEventAt };
+		return { ...info(t.state), asks: !!ask || t.state.bucket === "blocked", ...(ask && { ask }), ...(t.log.post && { post: t.log.post }), ...(t.prs && { prs: t.prs }), done: t.state.bucket === "completed" };
 	};
 	return {
 		create: async (task) => {

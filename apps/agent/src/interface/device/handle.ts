@@ -15,6 +15,7 @@ import { news, speech, type SpeechAgent } from "./speech";
 //   GET  /device/sessions                          → перший рядок кількість, далі `id<TAB>стан<TAB>назва[<TAB>ask]`
 //   GET  /device/projects                          → проєкти claude.ai, той самий формат; їхній id діє в усіх маршрутах /device/sessions/<id>
 //   GET  /device/projects/<id>                     → чат проєкту і його гілки, той самий формат; їхній id теж діє в /device/sessions/<id> | 404
+//        …?details                               → у всіх трьох переліках для настінної панелі: `id<TAB>стан<TAB>назва<TAB>[ask]<TAB>[секунди останньої події]<TAB>[номери PR через кому]<TAB>[рядок]`
 //   GET  /device/sessions/<id>[?since=<rev>]       → `rev<TAB>стан[<TAB>media][<TAB><TAB>allow|deny[<TAB>N]]`, далі рядок тексту останньої відповіді агента й N рядків
 //                                                     з варіантами відповіді на питання (без тіла, якщо since = rev)
 //        …&format=md                             → для великого екрана (настінна панель): `rev<TAB>стан<TAB>[media]<TAB>[allow|deny]<TAB>N<TAB>md`, N рядків з варіантами,
@@ -57,19 +58,20 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, c
 	if (calendar && (url.pathname === `${DEVICE_PATH}/calendar` || url.pathname === `${DEVICE_PATH}/calendar/event`)) return handleCalendar(req, url, calendar);
 	if (url.pathname === `${DEVICE_PATH}/news`) return req.method === "GET" ? news(agent) : text("method not allowed", 405);
 	if (url.pathname === `${DEVICE_PATH}/speech`) return req.method === "GET" ? speech(agent, voices, url.searchParams) : text("method not allowed", 405);
+	const details = url.searchParams.has("details");
 	if (url.pathname === `${DEVICE_PATH}/sessions`) {
 		if (req.method !== "GET") return text("method not allowed", 405);
-		return text(listing(await agent.deviceSessions()));
+		return text(listing(await agent.deviceSessions(), details));
 	}
 	if (url.pathname === `${DEVICE_PATH}/projects`) {
 		if (req.method !== "GET") return text("method not allowed", 405);
-		return text(listing((await agent.deviceProjects?.()) ?? []));
+		return text(listing((await agent.deviceProjects?.()) ?? [], details));
 	}
 	const project = url.pathname.match(/^\/device\/projects\/([^/]+)$/)?.[1];
 	if (project) {
 		if (req.method !== "GET") return text("method not allowed", 405);
 		const threads = ID.test(project) ? await agent.deviceThreads?.(project) : undefined;
-		return threads ? text(listing(threads)) : text("unknown project", 404);
+		return threads ? text(listing(threads, details)) : text("unknown project", 404);
 	}
 
 	const route = url.pathname.match(/^\/device\/sessions\/([^/]+?)(\/reply|\/media|\/speech|\/chat|\/allow|\/deny|\/choose)?$/);
@@ -87,7 +89,15 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, c
 	return req.method === "POST" ? answer(req, agent, llm, id, url.searchParams.get("based_on")) : text("method not allowed", 405);
 }
 
-const listing = (sessions: DeviceSession[]) => [String(sessions.length), ...sessions.map((s) => `${s.id}\t${s.status}\t${display(s.title, TITLE_MAX)}${s.asks ? "\task" : ""}`)].join("\n");
+const LINE_MAX = 160;
+const PRS_MAX = 9;
+const flat = (s: string, max: number) => full(s.replace(/\s+/g, " "), max);
+// details — для настінної панелі: усі символи назви й ще три поля
+const row = (s: DeviceSession, details: boolean) =>
+	details
+		? [s.id, s.status, flat(s.title, TITLE_MAX), s.asks ? "ask" : "", Math.floor(Date.parse(s.at ?? "") / 1000) || "", (s.prs ?? []).slice(0, PRS_MAX).join(","), flat(s.line ?? "", LINE_MAX)].join("\t")
+		: `${s.id}\t${s.status}\t${display(s.title, TITLE_MAX)}${s.asks ? "\task" : ""}`;
+const listing = (sessions: DeviceSession[], details: boolean) => [String(sessions.length), ...sessions.map((s) => row(s, details))].join("\n");
 
 async function drop(agent: DeviceAgent, id: string): Promise<Response> {
 	// remove на невідомій сесії мовчки нічого не робить, тож 404 визначаємо наперед (і без пробудження контейнера).

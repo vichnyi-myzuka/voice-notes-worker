@@ -2,7 +2,7 @@
 // API хмарних сесій, яким користується CLI `claude`. Формати записано з трафіку й коду CLI 2.1.318: можуть змінитися без попередження.
 // Токени живуть лише в сховищі Durable Object і назовні (у відповіді API воркера) не віддаються.
 import type { AgentStatus, ChatMessage, CloudAsk } from "../../domain/agent";
-import { addOlder, addRecent, carried, type ChatEvent, type History, type Page } from "./history";
+import { addOlder, addRecent, carried, pullsIn, type ChatEvent, type History, type Page } from "./history";
 import { coordinatorId, lastPost, projectName, type ProjectEvent, type ProjectPost } from "./projects";
 import { advance, cardMessage, cardNote, cardRequestId, newest, threadIds, threadNotes, type Mark, type ThreadLog, type ThreadNotes } from "./threads";
 
@@ -26,7 +26,7 @@ type Tokens = { access: string; refresh: string; expiresAt: number; refreshExpir
 // was — попередні сесії чату: диктофон ще може тримати на екрані старий id
 export type SavedProject = { id: string; name: string; was?: string[] };
 // Гілка проєкту: стан сесії, останнє видиме повідомлення й незакрита картка рішення
-export type ThreadState = { state: SessionState; log: ThreadLog };
+export type ThreadState = { state: SessionState; log: ThreadLog; prs?: number[] };
 type SavedThread = ThreadLog & { at?: string; requests: PendingAction[] };
 type Pending = { verifier: string; state: string; at: number };
 // Що показало кожне оновлення: чи прийшов новий refresh-токен і на скільки продовжено строки (без самих токенів)
@@ -552,7 +552,8 @@ export class ClaudeAccount {
 			if (JSON.stringify(log) !== JSON.stringify(saved)) await this.storage.put(`thread:${id}`, log);
 		}
 		const requiresAction = state.bucket === "blocked" && !hasRequest(state) ? log.requests : state.requiresAction;
-		return { state: await this.#withAnswers(id, { ...state, id: state.id ?? id, requiresAction }), log: { seq: log.seq, post: log.post, card: log.card, mark: log.mark } };
+		const prs = pullsIn((await this.storage.get<History>(`chat:${id}`))?.messages ?? []);
+		return { state: await this.#withAnswers(id, { ...state, id: state.id ?? id, requiresAction }), ...(prs.length && { prs }), log: { seq: log.seq, post: log.post, card: log.card, mark: log.mark } };
 	}
 
 	// Відповідь на картку рішення гілки: номер варіанта, слова чи undefined (пропустити). Натиснути картку через API не можна, тож текст іде в гілку, а закриває картку сам Claude.
@@ -646,7 +647,10 @@ export function loginReminder(status: AuthStatus, now: number, loginUrl: string)
 
 export function sessionState(s: Record<string, unknown>): SessionState {
 	const pick = (k: string) => (typeof s[k] === "string" ? (s[k] as string) : undefined);
-	return { id: pick("id"), title: pick("title"), status: pick("status"), bucket: pick("status_bucket"), worker: pick("worker_status"), line: pick("status_line"), connection: pick("connection_status"), lastEventAt: pick("last_event_at") ?? pick("updated_at"), url: pick("session_url"), requiresAction: Array.isArray(s.requires_action_details_list) ? s.requires_action_details_list : [] };
+	// Що сесія робить зараз (task_summary) чи чим скінчився хід (post_turn_summary), якщо немає status_line
+	const meta = (s.external_metadata ?? {}) as { task_summary?: unknown; post_turn_summary?: { status_detail?: unknown } | null };
+	const said = [pick("status_line"), pick("task_summary"), meta.task_summary, meta.post_turn_summary?.status_detail].find((x): x is string => typeof x === "string" && !!x.trim());
+	return { id: pick("id"), title: pick("title"), status: pick("status"), bucket: pick("status_bucket"), worker: pick("worker_status"), line: said, connection: pick("connection_status"), lastEventAt: pick("last_event_at") ?? pick("updated_at"), url: pick("session_url"), requiresAction: Array.isArray(s.requires_action_details_list) ? s.requires_action_details_list : [] };
 }
 
 const hasRequest = (s: SessionState) => !!(s.requiresAction[0] as PendingAction | undefined)?.request_id;

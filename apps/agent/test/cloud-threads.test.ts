@@ -1,3 +1,4 @@
+import { pullsIn } from "../src/infrastructure/cloud/history";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Llm } from "@voice-notes/core";
 import { CloudDevice, askRev, toDeviceId } from "../src/application/device";
@@ -227,6 +228,22 @@ describe("гілки: диктофон", () => {
 		expect((await call("projects"))[1]).toBe(`1\n${p}\tworking\tRecorder`);
 		expect((await call(`projects/${p}`))[1]).toBe(`4\n${p}\tidle\tProject chat\n${c}\tidle\tПитає\task\n${b}\tworking\tПрацює\n${a}\tidle\tГотова`);
 		expect((await call(`sessions/${p}`))[1]).toBe("7\tidle\nЧат");
+	});
+
+	it("details для панелі: час, PR і рядок, у якому запитання важливіше за підсумок, а підсумок за повідомлення", async () => {
+		const at = "2026-12-28T10:00:00Z";
+		const ask = { requestId: "card:cmsg_c1:0", text: "Зливати? 1) Так; 2) Ні", allowable: false, question: { step: 0, options: ["Так", "Ні"] } };
+		const post = { rev: 4, text: "Перший рядок\n\nдругий" };
+		const { call } = setup([thread(A, "Питає «це»", { asks: true, ask, at, line: "підсумок", prs: [19, 7] }), thread(B, "Б", { post, line: "підсумок" }), thread(C, "В", { post })]);
+		const s = Date.parse(at) / 1000;
+		expect((await call(`projects/${p}?details`))[1]).toBe(`4\n${p}\tidle\tProject chat\t\t\t\t\n${a}\tidle\tПитає «це»\task\t${s}\t19,7\tЗливати?\n${b}\tidle\tБ\t\t\t\tпідсумок\n${c}\tidle\tВ\t\t\t\tПерший рядок другий`);
+		expect((await call(`projects/${p}`))[1]).not.toContain("підсумок");
+	});
+
+	it("PR із повідомлень агента: без повторів, найновіший перший, чужі слова не рахуються", () => {
+		const url = (n: number) => `https://github.com/o/r/pull/${n}`;
+		const m = (text: string, me?: true) => ({ n: 1, at: 1, text, ...(me && { me }) }) as Parameters<typeof pullsIn>[0][number];
+		expect(pullsIn([m(`[PR](${url(7)}) і ${url(9)}`), m(url(5), true), m(`${url(7)}/files ${url(12)}`)])).toEqual([12, 7, 9]);
 	});
 
 	it("ask у переліку, коли гілка питає й ніхто не працює; сам чат, що працює, — busy", async () => {

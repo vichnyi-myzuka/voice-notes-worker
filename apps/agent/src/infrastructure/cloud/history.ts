@@ -122,6 +122,10 @@ export function addOlder(history: History, { events, older: next }: Page, projec
 	return { history: { ...rest, messages, ...(more && { gap: { before: next, until: gap.until, pages } }) }, oldest: seqOf(first) };
 }
 
+const PULL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d{1,6})\b/g;
+// Пул-реквести, на які посилався агент, найновіший перший
+export const pullsIn = (messages: SavedMessage[]): number[] => [...new Set(messages.flatMap((m) => (m.me ? [] : [...m.text.matchAll(PULL)].map((x) => Number(x[1])))).reverse())];
+
 // Чат перейшов на нову сесію, де номери подій починаються спочатку: попередні повідомлення лишаються перед ними
 export function carried(old: History): History {
 	return { ...(old.v && { v: old.v }), seq: 0, messages: old.messages.map((m) => ({ ...m, n: m.n - old.seq - 1 })) };
