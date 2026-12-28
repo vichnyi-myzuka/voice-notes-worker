@@ -18,23 +18,27 @@ const reply = (body: unknown, status = 200) => Response.json(body, { status, hea
 
 const validDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
 const validMoment = (s: unknown): s is string => typeof s === "string" && validDay(s.slice(0, 10)) && (s.length === 10 || /^T([01]\d|2[0-3]):[0-5]\d$/.test(s.slice(10)));
-const text = (v: unknown, max: number) => v === undefined || (typeof v === "string" && v.length <= max);
+export const validText = (v: unknown, max: number) => v === undefined || (typeof v === "string" && v.length <= max);
 const flag = (v: unknown) => v === undefined || typeof v === "boolean";
+// день кінця в події на весь день — наступний після останнього
+export const validSpan = (start: unknown, end: unknown) => validMoment(start) && validMoment(end) && start.length === end.length && (end > start || (end === start && end.length !== 10));
 
-function readChange(body: string): CalendarChange | undefined {
-	let c: Partial<CalendarChange> | null;
+export function parse(body: string): unknown {
 	try {
-		c = JSON.parse(body) as Partial<CalendarChange> | null;
+		return JSON.parse(body);
 	} catch {
 		return undefined;
 	}
+}
+
+// back — повернення до того, що було: у події могло не бути назви
+export function readChange(value: unknown, back = false): CalendarChange | undefined {
+	const c = value as Partial<CalendarChange> | null | undefined;
 	if (!c || typeof c.etag !== "string" || !c.etag) return undefined;
-	if (!text(c.title, TITLE_MAX) || c.title?.trim() === "" || !text(c.place, PLACE_MAX) || !flag(c.series) || !flag(c.notify)) return undefined;
+	if (!validText(c.title, TITLE_MAX) || (!back && c.title?.trim() === "") || !validText(c.place, PLACE_MAX) || !flag(c.series) || !flag(c.notify)) return undefined;
 	const { etag, title, place, start, end, series, notify } = c;
 	if (start !== undefined || end !== undefined) {
-		if (!validMoment(start) || !validMoment(end) || start.length !== end.length) return undefined;
-		// день кінця в події на весь день — наступний після останнього
-		if (end < start || (end === start && end.length === 10)) return undefined;
+		if (!validSpan(start, end)) return undefined;
 	} else if (title === undefined && place === undefined) return undefined;
 	return { etag, title, place, start, end, series, notify };
 }
@@ -65,7 +69,7 @@ export async function handleCalendar(req: Request, url: URL, calendar: Calendar)
 			return typeof event === "string" ? reply({ error: event }, REFUSED[event]) : reply(event);
 		}
 		const body = await req.text();
-		const change = body.length <= BODY_MAX ? readChange(body) : undefined;
+		const change = body.length <= BODY_MAX ? readChange(parse(body)) : undefined;
 		if (!change) return reply({ error: "bad change" }, 400);
 		const done = await calendar.change(id, change);
 		return done === "ok" ? reply({ ok: true }) : reply({ error: done }, REFUSED[done]);

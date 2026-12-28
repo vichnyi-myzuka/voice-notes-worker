@@ -1,10 +1,12 @@
 import { safeEqual, type Llm } from "@voice-notes/core";
 import type { AnswerOutcome, ChatMessage, Calendar, Device, DeviceSession, Sessions, Speech } from "../../domain/agent";
 import { FULL_MAX, REPLY_MAX, TITLE_MAX, display, full } from "../../application/device";
-import { TRANSCRIBE_DEADLINE_MS, TranscribeTimeout, VOICE_HINT, withDeadline } from "../../application/voice";
+import { VOICE_HINT } from "../../application/voice";
 import type { DeviceEnv } from "../../env";
 import type { CloudLive } from "../../infrastructure/cloud";
 import { CALENDAR_NOTIFY_PATH, calendarNotified, handleCalendar } from "./calendar";
+import { CALENDAR_TALK, TASKS_TALK, handleCalendarTalk, handleTasksTalk } from "./talk";
+import { hear, readAudio, text } from "./spoken";
 import { TODOIST_NOTIFY_PATH, todoistNotified } from "./todoist";
 import { news, speech, type SpeechAgent } from "./speech";
 
@@ -31,6 +33,8 @@ import { news, speech, type SpeechAgent } from "./speech";
 //   GET  /device/live[?after=<номер>]             → WebSocket: що змінилося, одразу як це сталося (infrastructure/cloud/live.ts)
 //   GET  /device/calendar?from=<день>&days=<n>    → події Google Calendar власника, JSON для настінної панелі (./calendar)
 //   GET|POST /device/calendar/event?id=<id>       → деталі однієї події та її зміна (./calendar)
+//   POST /device/calendar/voice|plan|apply        → зміна календаря голосом (./talk)
+//   POST /device/tasks/voice|plan                 → те саме для задач Todoist (./talk)
 //   GET  /device/news, /device/speech, /device/sessions/<id>/speech → нові повідомлення агентів голосом настінної панелі (./speech)
 export const DEVICE_PATH = "/device";
 
@@ -40,8 +44,6 @@ type DeviceAgent = Device & Pick<Sessions, "remove"> & SpeechAgent & { deviceCha
 const ID = /^[a-z0-9-]{8,64}$/;
 const TYPED_MAX = 2000;
 const U32 = /^\d{1,10}$/;
-
-const text = (body: string, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 
 export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, calendar, voices, live }: { agent: DeviceAgent; llm: Llm; calendar?: Calendar; voices?: Speech; live?: CloudLive }): Promise<Response> {
 	// Google секрету панелі не знає: у нього свій токен каналу
@@ -57,6 +59,8 @@ export async function handleDevice(req: Request, env: DeviceEnv, { agent, llm, c
 		return after === null || /^\d{1,15}$/.test(after) ? live.connect(after === null ? undefined : Number(after)) : text("bad after", 400);
 	}
 	if (calendar && (url.pathname === `${DEVICE_PATH}/calendar` || url.pathname === `${DEVICE_PATH}/calendar/event`)) return handleCalendar(req, url, calendar);
+	if (calendar && CALENDAR_TALK.includes(url.pathname)) return handleCalendarTalk(req, url, calendar, llm);
+	if (TASKS_TALK.includes(url.pathname)) return handleTasksTalk(req, url, llm);
 	if (url.pathname === `${DEVICE_PATH}/news`) return req.method === "GET" ? news(agent) : text("method not allowed", 405);
 	if (url.pathname === `${DEVICE_PATH}/speech`) return req.method === "GET" ? speech(agent, voices, url.searchParams) : text("method not allowed", 405);
 	const details = url.searchParams.has("details");
@@ -167,22 +171,13 @@ async function answer(req: Request, agent: Device, llm: Llm, id: string, basedOn
 		if (Array.from(typed).length > TYPED_MAX) return text("too long", 413);
 		return outcomeText(await agent.deviceResume(id, typed, Number(basedOn), true));
 	}
-	if (!type.startsWith("multipart/form-data")) return text("multipart/form-data or text/plain expected", 400);
-	const audio = (await req.formData().catch(() => null))?.get("audio");
-	if (!audio || typeof audio === "string") return text("missing audio field", 400);
-	const data = await audio.arrayBuffer();
-	if (data.byteLength === 0) return text("empty audio", 400);
+	const audio = await readAudio(req);
+	if (audio instanceof Response) return audio;
 	// Невідому сесію відсікаємо до Whisper: розшифровка коштує часу й грошей.
 	if (!(await agent.deviceReply(id))) return text("unknown session", 404);
 
-	let spoken: string;
-	try {
-		spoken = (await withDeadline(llm.transcribe(data, audio.type || "audio/ogg", VOICE_HINT), TRANSCRIBE_DEADLINE_MS)).trim();
-	} catch (err) {
-		console.error("device transcribe failed:", err);
-		return text(err instanceof TranscribeTimeout ? "transcribe timeout" : "transcribe failed", err instanceof TranscribeTimeout ? 504 : 502);
-	}
-	if (!spoken) return text("empty transcript", 422);
+	const spoken = await hear(llm, audio, VOICE_HINT);
+	if (spoken instanceof Response) return spoken;
 
 	// based_on звіряється вже після розшифровки (агент міг написати нове), перевірка й передача — усередині Durable Object.
 	return outcomeText(await agent.deviceResume(id, spoken, Number(basedOn)));

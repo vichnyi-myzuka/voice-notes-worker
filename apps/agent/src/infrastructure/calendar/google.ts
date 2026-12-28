@@ -33,11 +33,12 @@ export class CalendarError extends Error {
 	}
 }
 
-export async function google<T>(token: string, path: string, params: Record<string, string> = {}, change?: { body: unknown; etag?: string; method?: "PATCH" | "POST" }): Promise<T> {
+export async function google<T>(token: string, path: string, params: Record<string, string> = {}, change?: { body?: unknown; etag?: string; method?: "PATCH" | "POST" | "DELETE" }): Promise<T> {
 	const headers: Record<string, string> = { authorization: `Bearer ${token}`, ...(change && { "content-type": "application/json" }), ...(change?.etag && { "if-match": change.etag }) };
-	const res = await fetch(`${API}${path}?${new URLSearchParams(params)}`, { headers, ...(change && { method: change.method ?? "PATCH", body: JSON.stringify(change.body) }) });
+	const res = await fetch(`${API}${path}?${new URLSearchParams(params)}`, { headers, ...(change && { method: change.method ?? "PATCH", ...(change.body !== undefined && { body: JSON.stringify(change.body) }) }) });
 	if (!res.ok) throw new CalendarError(res.status, await res.text().catch(() => ""));
-	return res.json<T>();
+	// видалення відповідає 204 без тіла
+	return res.status === 204 ? (undefined as T) : res.json<T>();
 }
 
 export async function pages<T>(token: string, path: string, params: Record<string, string>): Promise<T[]> {
