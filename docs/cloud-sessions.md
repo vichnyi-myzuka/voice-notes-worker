@@ -162,7 +162,7 @@ DO ставить alarm на межу строку входу мінус 3 дн�
 
 - `instructions.md`: інструкції агента (замість `payload/AGENTS.md` контейнера); хук `SessionStart` виводить їх у контекст сесії.
 - `skills/`: `grilling`, `grill-me`, `tdd`, `diagnosing-bugs`, `codebase-design`, `code-review`, переписані під інструменти Claude Code. Контейнерна копія живе до видалення контейнера.
-- `scripts/guard.sh` (`PreToolUse`): забороняє мерж PR (`gh pr merge`, REST, MCP) і push у `main`/`master`. Це захист від випадковості, а не межа безпеки: агент діє від імені власника, а ruleset не вимагає схвалень. Тести — `apps/agent/test/cloud-guard.test.ts`.
+- `scripts/guard.sh` (`PreToolUse`): забороняє мерж PR (`gh pr merge`, REST, автомерж, MCP) і push у `main`/`master`. Виняток — PR у `vichnyi-myzuka/air`: мерж там нічого не розгортає, тож агент мержить свій PR сам, коли тести пройшли й немає конфліктів. Хук пропускає лише одну точну команду REST з `sha` перевіреного коміту; умову про тести тримають інструкції (CI в `air` немає), конфлікти відхиляє GitHub. Це захист від випадковості, а не межа безпеки: агент діє від імені власника, а ruleset не вимагає схвалень. Тести — `apps/agent/test/cloud-guard.test.ts`.
 - Скіл `dictaphone-image` зі скриптом `send-image.sh`: картинка з VM на диктофон (вище).
 - Скіл `recorder-firmware` зі скриптом `recorder-build.sh`: збірка й публікація прошивки диктофона (нижче). Теки `bin/` у плагіні бути не може: claude.ai такий плагін мовчки не оновлює (причину видно в стані синхронізації маркетплейсу), а `claude plugin validate` про це не каже.
 - `scripts/stop.sh` (`Stop`): шле відповідь на `/device/cloud/hook`.

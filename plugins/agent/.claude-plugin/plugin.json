@@ -1,7 +1,7 @@
 {
   "name": "agent",
-  "version": "0.8.0",
-  "description": "Агент власника в хмарних сесіях Claude Code: інструкції (хук SessionStart), скіли grilling/tdd/diagnosing-bugs/codebase-design/code-review, хуки на воркер агента (нове повідомлення, картинки повідомлень, кінець ходу), заборона мержу й push у main",
+  "version": "0.9.0",
+  "description": "Агент власника в хмарних сесіях Claude Code: інструкції (хук SessionStart), скіли grilling/tdd/diagnosing-bugs/codebase-design/code-review, хуки на воркер агента (нове повідомлення, картинки повідомлень, кінець ходу), заборона мержу (крім репозиторію air) й push у main",
   "author": {
     "name": "vichnyi-myzuka"
   },
