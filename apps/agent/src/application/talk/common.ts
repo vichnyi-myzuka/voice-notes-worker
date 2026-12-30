@@ -6,6 +6,8 @@ export type TalkLine = { me?: boolean; text: string };
 export type Asked = { question?: string; options?: string[] };
 
 export const ITEMS_MAX = 20;
+// Команда нічого не міняє: так уже є. undefined замість зміни — команда хибна
+export const SAME = "same";
 const OPTIONS_MAX = 4;
 const LOST = "Не зрозуміло, що змінити. Скажи, будь ласка, інакше.";
 export const STR = { type: "string" };
@@ -23,7 +25,7 @@ export const addDays = (from: string, n: number) => unwall(wall(from.slice(0, 10
 export const moment = (s: string | undefined) => (s && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(s) && !Number.isNaN(wall(s)) && unwall(wall(s), s.length === 10) === s ? s : undefined);
 
 // Список змін від моделі; undefined — не впоралась. known — те, що вона може міняти, рядками
-export async function ask<T>(llm: Llm, req: { name: string; system: string; change: JsonObject; now: string; known: string; talk: TalkLine[] }): Promise<{ changes: T[]; asked: Asked } | undefined> {
+export async function ask<T>(llm: Llm, req: { name: string; system: string; change: JsonObject; now: string; known: string; talk: TalkLine[] }): Promise<{ changes: T[]; extra: number; asked: Asked } | undefined> {
 	const days = Array.from({ length: 15 }, (_, i) => addDays(req.now, i)).map((d) => `${d} ${weekday.format(new Date(`${d}T00:00Z`))}`);
 	const talk = req.talk.map((l) => `${l.me ? "Owner" : "You"}: ${flat(l.text, 2000)}`);
 	const answer = await llm.askJson(
@@ -48,5 +50,5 @@ export async function ask<T>(llm: Llm, req: { name: string; system: string; chan
 	if (!answer) return undefined;
 	const options = (answer.options ?? []).map((o) => flat(o, 120)).filter(Boolean).slice(0, OPTIONS_MAX);
 	const question = flat(answer.question, 300);
-	return { changes: answer.changes.slice(0, ITEMS_MAX), asked: question ? { question, ...(options.length > 0 && { options }) } : { question: LOST } };
+	return { changes: answer.changes.slice(0, ITEMS_MAX), extra: Math.max(0, answer.changes.length - ITEMS_MAX), asked: question ? { question, ...(options.length > 0 && { options }) } : { question: LOST } };
 }

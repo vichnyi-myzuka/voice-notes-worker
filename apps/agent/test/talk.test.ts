@@ -74,6 +74,15 @@ describe("план із надиктованого", () => {
 		expect(await plan([{ event: "e1", title: "Лікар" }, { event: "e1", do: "delete" }])).toHaveLength(1);
 	});
 
+	it("рахує хибні зміни, а ті, що нічого не міняють, — ні", async () => {
+		const missed = async (changes: object[]) => (await planCalendar(model({ changes: changes.map(said) }).llm, calendar(), [{ me: true, text: "…" }], NOW)) as { items: unknown[]; missed?: number };
+		const good = { do: "add", title: "Кава", start: "2026-12-29T10:00" };
+		expect((await missed([good, { event: "e1", title: "Стоматолог" }])).missed).toBeUndefined();
+		expect(await missed([good, { event: "e9", do: "delete" }, { event: "e2", start: "2026-02-30T10:00" }])).toMatchObject({ items: [{ title: "Кава" }], missed: 2 });
+		expect(await missed(Array.from({ length: 23 }, () => good))).toMatchObject({ missed: 3 });
+		expect(await missed([{ event: "e9", do: "delete" }])).toEqual({ items: [], question: expect.stringContaining("Не зрозуміло") });
+	});
+
 	it("серія, чужа подія, повторення", async () => {
 		const [hours, alien] = await plan([{ event: "e3", series: true, start: "2026-12-28T19:00" }, { do: "delete", event: "e5" }]);
 		expect(hours.step).toMatchObject({ do: "change", series: true, start: "2026-12-28T19:00", end: "2026-12-28T20:00" });
@@ -249,6 +258,13 @@ describe("план задач", () => {
 		]);
 		expect(await items({ task: "t1", due: "none" })).toEqual([{ do: "change", task: "71", day: "" }]);
 		expect(await items({ task: "t2", due: "2026-12-29T10:30", project: "p1", priority: "normal" }, { task: "t9", text: "x" }, { do: "done", task: "72" }, { do: "add" })).toEqual([]);
+	});
+
+	it("рахує хибні зміни, а ті, що нічого не міняють, — ні", async () => {
+		const missed = async (...changes: object[]) => ((await planTasks(model({ changes }).llm, TASKS, PROJECTS, [{ me: true, text: "…" }], NOW)) as { missed?: number }).missed;
+		const good = { do: "add", text: "Хліб" };
+		expect(await missed(good, { do: "change", task: "t2", due: "2026-12-29T10:30" })).toBeUndefined();
+		expect(await missed(good, { do: "done", task: "t9" }, { do: "add" }, { do: "change", task: "t1", due: "2026-02-30" }, { do: "change", task: "t2", project: "p9" })).toBe(4);
 	});
 
 	it("/device/tasks/voice і plan", async () => {

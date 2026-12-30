@@ -219,7 +219,8 @@ export type CalendarPlanItem = {
 	step?: CalendarStep;
 	problem?: string;
 };
-export type CalendarPlan = { items: CalendarPlanItem[]; question?: string; options?: string[] };
+// missed — скільки змін модель назвала хибно, їх у items нема
+export type CalendarPlan = { items: CalendarPlanItem[]; missed?: number; question?: string; options?: string[] };
 
 // Для голосу настінної панелі: останнє повідомлення чату проєкту чи гілки (project — id проєкту, у чату той самий, що й id)
 export type DeviceNews = { id: string; rev: number; project: string; title: string };
