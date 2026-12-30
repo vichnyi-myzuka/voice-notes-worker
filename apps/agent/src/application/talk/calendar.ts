@@ -1,6 +1,6 @@
 import type { Llm } from "@voice-notes/core";
 import type { Calendar, CalendarDetails, CalendarEvent, CalendarPlan, CalendarPlanItem, CalendarRepeat, CalendarStep } from "../../domain/agent";
-import { STR, type TalkLine, addDays, ask, flat, kyivNow, moment, unwall, wall } from "./common";
+import { SAME, STR, type TalkLine, addDays, ask, flat, kyivNow, moment, unwall, wall } from "./common";
 
 const BACK = 1; // вчорашнє теж можна назвати
 const DAYS = 62;
@@ -56,7 +56,7 @@ function added(said: Said): CalendarPlanItem | undefined {
 	return { kind: "add", ...event, ...(repeat && { repeat: REPEATS[repeat] }), step: { do: "add", id: crypto.randomUUID().replaceAll("-", ""), ...event, ...(repeat && { repeat }) } };
 }
 
-function altered(said: Said, d: CalendarDetails): CalendarPlanItem | undefined {
+function altered(said: Said, d: CalendarDetails): CalendarPlanItem | typeof SAME | undefined {
 	const { id, etag } = d;
 	const was = { title: d.title, start: d.start, end: d.end, ...(d.place && { place: d.place }) };
 	const series = !!said.series && !!d.repeat;
@@ -67,7 +67,7 @@ function altered(said: Said, d: CalendarDetails): CalendarPlanItem | undefined {
 	const title = kind === "change" ? flat(said.title, 200) : "";
 	const place = kind === "change" ? flat(said.place, 500) : "";
 	const fresh = { ...(title && title !== d.title && { title }), ...(place && place !== d.place && { place }), ...at };
-	if (kind === "change" && Object.keys(fresh).length === 0) return undefined;
+	if (kind === "change" && Object.keys(fresh).length === 0) return [said.start, said.end].some((t) => t && !moment(t)) ? undefined : SAME;
 	const letter = guests.length > 0 && (kind === "delete" || !!at || "place" in fresh);
 	const rest = { etag, ...(series && { series }), ...(letter && { notify: true }) };
 	const step: CalendarStep = kind === "delete" ? { do: "delete", id, ...rest } : { do: "change", id, ...fresh, ...rest };
@@ -113,5 +113,6 @@ export async function planCalendar(llm: Llm, calendar: Calendar, talk: TalkLine[
 	);
 	if (found.includes("login")) return "login";
 	const items = found.filter((i): i is CalendarPlanItem => typeof i === "object");
-	return items.length > 0 ? { items } : { items, ...answer.asked };
+	const missed = answer.extra + found.filter((i) => i === undefined).length;
+	return items.length > 0 ? { items, ...(missed > 0 && { missed }) } : { items, ...answer.asked };
 }

@@ -1,5 +1,5 @@
 import type { Llm } from "@voice-notes/core";
-import { type Asked, STR, type TalkLine, ask, flat, kyivNow, moment } from "./common";
+import { type Asked, SAME, STR, type TalkLine, ask, flat, kyivNow, moment } from "./common";
 
 // Задачі живуть у Todoist, і токен на їх зміну має лише шлюз панелі: він шле сюди відкриті задачі, а назад отримує, що з ними зробити.
 export type OpenTask = { id: string; text: string; project?: string; day?: string; time?: string; priority?: number; repeat?: string };
@@ -7,7 +7,8 @@ export type TaskProject = { id: string; name: string };
 // Лише те, що міняється. day: "" — без дати. priority: 1 звичайна … 4 термінова, як у Todoist API. repeat — фраза Todoist англійською
 type Edit = { text?: string; about?: string; day?: string; time?: string; repeat?: string; priority?: number; project?: string };
 export type TaskPlanItem = ({ do: "add"; text: string } & Edit) | ({ do: "change"; task: string } & Edit) | { do: "done" | "delete"; task: string };
-export type TaskPlan = { items: TaskPlanItem[] } & Asked;
+// missed — скільки змін модель назвала хибно, їх у items нема
+export type TaskPlan = { items: TaskPlanItem[]; missed?: number } & Asked;
 
 const PRIORITIES = ["same", "normal", "medium", "high", "urgent"];
 
@@ -36,11 +37,15 @@ const CHANGE = { do: { type: "string", enum: ["add", "change", "done", "delete"]
 
 const at = <T>(list: T[], ref: string | undefined, letter: string): T | undefined => (ref?.startsWith(letter) && /^\d+$/.test(ref.slice(1)) ? list[Number(ref.slice(1)) - 1] : undefined);
 
+const REPEAT = /^every[ !][a-z0-9 ,:!-]{1,80}$/i;
+// Сказане про дату, повторення чи проєкт, якого не буває
+const wrong = (said: Said, projects: TaskProject[]) => (!!said.due && said.due !== "none" && !moment(said.due)) || (!!said.repeat && !REPEAT.test(said.repeat)) || (!!said.project && !at(projects, said.project, "p"));
+
 // first — день, з якого починається повторення, коли власник його не назвав
 function edit(said: Said, projects: TaskProject[], first: string): Edit {
 	const [text, about] = [flat(said.text, 500), flat(said.about, 2000)];
 	const due = moment(said.due);
-	const repeat = /^every[ !][a-z0-9 ,:!-]{1,80}$/i.test(said.repeat ?? "") ? said.repeat : undefined;
+	const repeat = REPEAT.test(said.repeat ?? "") ? said.repeat : undefined;
 	const priority = PRIORITIES.indexOf(said.priority ?? "");
 	const project = at(projects, said.project, "p")?.id;
 	const day = due?.slice(0, 10) ?? (repeat ? first : said.due === "none" ? "" : undefined);
@@ -57,13 +62,13 @@ export async function planTasks(llm: Llm, tasks: OpenTask[], projects: TaskProje
 	const answer = await ask<Said>(llm, { name: "tasks_plan", system: SYSTEM, change: CHANGE, now, known, talk });
 	if (!answer) return undefined;
 	const used = new Set<string>();
-	const items = answer.changes.flatMap((s): TaskPlanItem[] => {
+	const found = answer.changes.map((s): TaskPlanItem | typeof SAME | undefined => {
 		const task = at(tasks, s.task, "t");
 		const e = edit(s, projects, (s.do !== "add" && task?.day) || now.slice(0, 10));
-		if (s.do === "add") return e.text ? [{ do: "add", ...e, text: e.text, ...(e.day === "" && { day: undefined }) }] : [];
-		if (!task || used.has(task.id)) return [];
+		if (s.do === "add") return e.text ? { do: "add", ...e, text: e.text, ...(e.day === "" && { day: undefined }) } : undefined;
+		if (!task || used.has(task.id)) return undefined;
 		used.add(task.id);
-		if (s.do === "done" || s.do === "delete") return [{ do: s.do, task: task.id }];
+		if (s.do === "done" || s.do === "delete") return { do: s.do, task: task.id };
 		const same = { text: task.text, day: task.day ?? "", project: task.project, priority: task.priority ?? 1 };
 		// інший день лишає задачі її годину
 		if (e.day && !e.time && task.time) e.time = task.time;
@@ -72,9 +77,11 @@ export async function planTasks(llm: Llm, tasks: OpenTask[], projects: TaskProje
 			delete e.time;
 		}
 		for (const key of ["text", "project", "priority"] as const) if (e[key] === same[key]) delete e[key];
-		return Object.keys(e).length > 0 ? [{ do: "change", task: task.id, ...e }] : [];
+		return Object.keys(e).length > 0 ? { do: "change", task: task.id, ...e } : wrong(s, projects) ? undefined : SAME;
 	});
-	return items.length > 0 ? { items } : { items, ...answer.asked };
+	const items = found.filter((i): i is TaskPlanItem => typeof i === "object");
+	const missed = answer.extra + found.filter((i) => i === undefined).length;
+	return items.length > 0 ? { items, ...(missed > 0 && { missed }) } : { items, ...answer.asked };
 }
 
 // Назви задач для Whisper
